@@ -99,6 +99,51 @@ final class StreamTest extends TestCase
         self::assertGreaterThanOrEqual(0.25, ($times[1] - $times[0]) / 1e9);
     }
 
+    /**
+     * @return iterable<string, array{int, float, float}>
+     */
+    public static function slowCallbacks(): iterable
+    {
+        yield 'one callback longer than idleTimeout' => [1, 0.7, 0.5];
+        yield 'short callbacks over rows read in one go, longer than idleTimeout together' => [4, 0.3, 0.7];
+    }
+
+    /**
+     * The time a callback takes is not silence of the device: what it sent meanwhile waits in the socket.
+     */
+    #[DataProvider('slowCallbacks')]
+    public function testTimeSpentInTheCallbackIsNotSilenceOfTheDevice(
+        int $rowsAtOnce,
+        float $callbackSeconds,
+        float $idleTimeout,
+    ): void {
+        $block = [];
+        for ($i = 1; $i <= $rowsAtOnce; $i++) {
+            $block[] = [1, ['!re', '=n=' . $i]];
+        }
+        $router = FakeRouter::script(
+            ['recv', 1],
+            ['send', $block],
+            ['sleep', 0.1],
+            ['send', [[1, ['!re', '=n=last']], [1, ['!done']]]],
+        );
+        $transport = self::connect($router);
+
+        $seen = [];
+        $transport->stream(
+            new Command('/interface', 'listen'),
+            static function (array $row) use (&$seen, $callbackSeconds): bool {
+                $seen[] = $row['n'];
+                usleep((int) ($callbackSeconds * 1e6));
+
+                return true;
+            },
+            $idleTimeout,
+        );
+
+        self::assertSame([...array_map(strval(...), range(1, $rowsAtOnce)), 'last'], $seen);
+    }
+
     /** T20: the device never finishes /cancel. */
     public function testCancelNotFinishedWithinCancelTimeoutClosesTheTransport(): void
     {

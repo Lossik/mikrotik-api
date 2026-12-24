@@ -15,8 +15,9 @@ use Lossik\DeviceCommunication\TimeoutException;
  * is closer), so a time limit never waits for a long blocking read. Received bytes stay in a buffer until a whole
  * sentence is there: a word or a length prefix read in part survives any number of ticks. The end of a sentence is its
  * empty word, never an empty buffer. After every read `feof()` decides whether the peer closed the connection, also
- * in the middle of a word or a length. The idle limit is measured by the clock from the last received byte; a read
- * that times out is only a tick.
+ * in the middle of a word or a length. The idle limit is measured by the clock from the last received byte, without
+ * the time between two readSentence() calls (the caller handles the sentence then); a read that times out is only a
+ * tick.
  */
 final class SentenceReader
 {
@@ -31,6 +32,9 @@ final class SentenceReader
     private int $offset = 0;
 
     private float $lastByteAt;
+
+    /** When readSentence() returned the last sentence; null once reading goes on. */
+    private ?float $returnedAt = null;
 
     /**
      * @param resource $stream a blocking stream
@@ -54,6 +58,7 @@ final class SentenceReader
      */
     public function restartIdleClock(): void
     {
+        $this->returnedAt = null;
         $this->lastByteAt = self::now();
     }
 
@@ -69,9 +74,16 @@ final class SentenceReader
      */
     public function readSentence(?float $idleTimeout, ?float $deadline, string $deadlineName = 'responseTimeout'): array
     {
+        if ($this->returnedAt !== null) {
+            // the caller (a callback of stream()) was busy: what arrived meanwhile is still in the socket
+            $this->lastByteAt += self::now() - $this->returnedAt;
+            $this->returnedAt = null;
+        }
         while (true) {
             $sentence = $this->takeSentence();
             if ($sentence !== null) {
+                $this->returnedAt = self::now();
+
                 return $sentence;
             }
             if (feof($this->stream)) {

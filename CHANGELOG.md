@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
+- `listen` (`ApiTransport::stream()`) with an `idleTimeout` ended with a false `TimeoutException` when its callbacks took
+  longer than the limit, one of them or several over rows received together, although the next rows were already
+  waiting in the socket. The time spent in the callback no longer counts as silence of the router; when the router
+  really is silent, the limit runs out that much later.
 - GitHub CHR workflows: "Enable KVM" checked `/dev/kvm` before udev had applied the new permissions
   (`udevadm trigger` is asynchronous) and reported a usable runner as one without KVM; Latest RouterOS test jobs
   failed this way from 23 November 2026. The step now waits for the event (`--settle`). The failures of
