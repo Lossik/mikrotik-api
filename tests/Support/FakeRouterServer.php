@@ -16,6 +16,8 @@ namespace Lossik\Mikrotik\Api\Tests\Support;
  *   "TLS FAILED <reason>" and ends the script (nothing is received).
  *
  * See FakeRouter::SCENARIOS for what each scenario does.
+ *
+ * @phpstan-import-type Step from FakeRouter
  */
 final class FakeRouterServer
 {
@@ -56,6 +58,7 @@ final class FakeRouterServer
      * @param string|null $tls null = plain TCP, 'anonymous' = ADH only, otherwise a PEM file (certificate and key)
      * @param string $legacyChallenge `legacy-login` only: the `=ret=` value of the challenge, as sent
      * @param string $legacyResponse `legacy-login` only: the `=response=` value the client has to answer with
+     * @param list<Step> $steps `script` only
      */
     public function __construct(
         private readonly string $scenario,
@@ -66,6 +69,7 @@ final class FakeRouterServer
         private readonly ?string $tls,
         private readonly string $legacyChallenge,
         private readonly string $legacyResponse,
+        private readonly array $steps,
     ) {
     }
 
@@ -82,6 +86,7 @@ final class FakeRouterServer
             || !(is_string($script['tls'] ?? null) || ($script['tls'] ?? null) === null)
             || !is_string($script['legacyChallenge'] ?? null)
             || !is_string($script['legacyResponse'] ?? null)
+            || !is_array($script['steps'] ?? null)
         ) {
             throw new \InvalidArgumentException('usage: php fake-router.php <base64 json script>');
         }
@@ -89,6 +94,9 @@ final class FakeRouterServer
         foreach ($script['cancelReply'] as $item) {
             $cancelReply[] = is_string($item) ? $item : throw new \InvalidArgumentException('cancelReply: strings');
         }
+
+        /** @var list<Step> $steps written by FakeRouter::script() */
+        $steps = $script['steps'];
 
         return new self(
             $script['scenario'],
@@ -99,6 +107,7 @@ final class FakeRouterServer
             $script['tls'] ?? null,
             $script['legacyChallenge'],
             $script['legacyResponse'],
+            $steps,
         );
     }
 
@@ -251,6 +260,13 @@ final class FakeRouterServer
             }
         }
 
+        if ($this->scenario === 'script') {
+            $this->script();
+            $this->drain();
+
+            return;
+        }
+
         $tag = self::tagOf($this->receive());
         $record = [['!re', '=.id=*1', '=name=late-content'], ['!done']];
         $longRecord = [['!re', '=comment=' . str_repeat('x', self::LONG_WORD_BYTES)], ['!done']];
@@ -361,6 +377,46 @@ final class FakeRouterServer
         }
 
         $this->serveOk();
+    }
+
+    /**
+     * Runs the steps of FakeRouter::script().
+     */
+    private function script(): void
+    {
+        $tags = [];
+        foreach ($this->steps as $step) {
+            switch ($step[0]) {
+                case 'recv':
+                    while (count($tags) < $step[1]) {
+                        $tags[] = self::tagOf($this->receive());
+                    }
+                    break;
+                case 'send':
+                    $bytes = '';
+                    foreach ($step[1] as [$command, $words]) {
+                        $bytes .= $this->sentence($words, is_int($command) ? $tags[$command - 1] : $command);
+                    }
+                    $this->send($bytes);
+                    break;
+                case 'flood':
+                    $rows = '';
+                    for ($length = 1; $length <= 100; $length++) {
+                        $rows .= $this->sentence(['!re', '=v=' . str_repeat('f', $length)], $tags[$step[1] - 1]);
+                    }
+                    for ($end = hrtime(true) + $step[2] * 1e9; hrtime(true) < $end;) {
+                        $this->send($rows);
+                    }
+                    break;
+                case 'sleep':
+                    usleep((int) ($step[1] * 1e6));
+                    break;
+                case 'eof':
+                    $this->close();
+
+                    return;
+            }
+        }
     }
 
     /**

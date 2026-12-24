@@ -11,8 +11,23 @@ namespace Lossik\Mikrotik\Api\Tests\Support;
  * Every reply sentence carries the `.tag` of the command it answers (as its last word); a command without `.tag`
  * is answered without one. Exceptions are the scenarios that break it on purpose (`wrong-tag`, `no-tag`, `fatal`).
  *
+ * script() runs a scripted conversation instead of a named scenario: several commands in flight, interleaved replies.
+ *
  * TLS mode (start() with $tlsCertificate or $tlsAnonymous): the same scenarios after a TLS handshake. When the
  * handshake fails, the router ends without receiving anything (received() returns []).
+ *
+ * A step of a script; commands are numbered from 1 in the order they arrive after the login:
+ * - `['recv', n]` waits until n commands have arrived,
+ * - `['send', [[n, words], …]]` sends sentences in one write, each with the `.tag` of command n (null = without
+ *   a tag, a string = that tag),
+ * - `['flood', n, seconds]` sends `!re =v=f…` of command n without a pause; the rows differ in length, so reads of
+ *   the client end inside a sentence,
+ * - `['sleep', seconds]`, `['eof']` (closes the connection).
+ * After the last step the router only records what the client sends.
+ *
+ * @phpstan-type Sentence array{int|string|null, list<string>}
+ * @phpstan-type Wait array{'recv', int}|array{'sleep', float}
+ * @phpstan-type Step Wait|array{'send', list<Sentence>}|array{'flood', int, float}|array{'eof'}
  */
 final class FakeRouter
 {
@@ -76,6 +91,7 @@ final class FakeRouter
         'reserved-length' => 'only the control byte 0xF8, then closes',
         'listen' => '3 `!re =.id=*n =name=event<n>` with the listen tag S, 0.3 s apart; then waits for `/cancel` '
             . '(own tag C, `=tag=S`) and answers it with $cancelReply (see start())',
+        'script' => 'the steps given to script()',
     ];
 
     /** The order RouterOS documents for /cancel: trap(S) -> done(C) -> done(S). */
@@ -102,6 +118,7 @@ final class FakeRouter
      *                           of a router without a certificate
      * @param string $legacyChallenge legacy-login only: the challenge the router sends (`=ret=` value, as is)
      * @param string $legacyResponse legacy-login only: the `=response=` value (`00` + md5 hex) it accepts
+     * @param list<Step> $steps script only
      */
     private function __construct(
         string $scenario,
@@ -113,6 +130,7 @@ final class FakeRouter
         bool $tlsAnonymous,
         string $legacyChallenge,
         string $legacyResponse,
+        array $steps = [],
     ) {
         if (!isset(self::SCENARIOS[$scenario])) {
             throw new \InvalidArgumentException('Unknown fake router scenario: ' . $scenario);
@@ -126,6 +144,7 @@ final class FakeRouter
             'tls' => $tlsAnonymous ? 'anonymous' : $tlsCertificate,
             'legacyChallenge' => $legacyChallenge,
             'legacyResponse' => $legacyResponse,
+            'steps' => $steps,
         ], JSON_THROW_ON_ERROR));
         $process = proc_open([PHP_BINARY, __DIR__ . '/fake-router.php', $script], [
             0 => ['pipe', 'r'],
@@ -173,6 +192,25 @@ final class FakeRouter
             $tlsAnonymous,
             $legacyChallenge,
             $legacyResponse,
+        );
+    }
+
+    /**
+     * @param Step ...$steps
+     */
+    public static function script(array ...$steps): self
+    {
+        return new self(
+            'script',
+            self::CANCEL_DOCUMENTED,
+            false,
+            self::USER,
+            self::PASSWORD,
+            null,
+            false,
+            self::LEGACY_CHALLENGE,
+            self::LEGACY_RESPONSE,
+            array_values($steps),
         );
     }
 
