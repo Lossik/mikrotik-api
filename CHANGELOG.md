@@ -12,10 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   `php.ini`: `cafile` those in `openssl.capath`, `capath` those in `openssl.cafile`. A certificate from any of them was
   accepted. Now only the given authorities are trusted. If you relied on it, give both. For `capath` given alone PHP
   has to be able to list the directory and to read a certificate under a hashed name in it (`openssl rehash`; mind
-  `open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`.
-  A `cafile` whose name holds `:`
-  (on Windows `;`), given without `capath`, is now read by PHP itself, so `open_basedir` applies to it.
-  Without `cafile` and `capath` nothing changes.
+  `open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`. A
+  `cafile` whose name holds `:` (on Windows `;`), given without `capath`, is now read by PHP itself, so
+  `open_basedir` applies to it, and it can no longer be in the `TRUSTED CERTIFICATE` form. Without `cafile` and
+  `capath` nothing changes.
+- A `capath` directory whose own name holds `:` (on Windows `;`) was read as a list of directories, and those were
+  trusted. `connect()` now throws `ConnectionException`; a list of directories given as `capath` works as before.
 
 ## [3.1.0] - 2026-12-24
 

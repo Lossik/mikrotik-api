@@ -150,7 +150,9 @@ With `cafile` or `capath` nothing else is trusted: not the authorities of `opens
 given without `cafile`, PHP has to be able to list the directory and to read a certificate in it (mind
 `open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`.
 `open_basedir` also applies to a `cafile` given without `capath`
-whose name holds `:` (on Windows `;`).
+whose name holds `:` (on Windows `;`), and such a file must not be in the `TRUSTED CERTIFICATE` form. `capath` may be
+a list of directories (`:`, on Windows `;`), but one directory with that character in its own name is refused
+(`ConnectionException`).
 
 <!-- run: tls-verified -->
 ```php

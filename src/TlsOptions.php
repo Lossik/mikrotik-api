@@ -85,13 +85,22 @@ final readonly class TlsOptions
      *
      * @internal used by ApiTransport
      * @return array<string, mixed>
-     * @throws ConnectionException only $capath is given and it holds no certificate
+     * @throws ConnectionException only $capath is given and it holds no certificate, or $capath is a directory whose
+     *                             name holds PATH_SEPARATOR
      */
     public function contextOptions(string $host): array
     {
         $ssl = $this->peerNameFromHost ? [...$this->ssl, 'peer_name' => $host] : $this->ssl;
         if ($this->cafile === null && $this->capath === null) {
             return $ssl;
+        }
+        // OpenSSL would trust the directories such a name splits into instead of the directory
+        if ($this->capath !== null && str_contains($this->capath, PATH_SEPARATOR) && @is_dir($this->capath)) {
+            throw new ConnectionException(sprintf(
+                'The name of the CA directory must not hold "%s" (OpenSSL reads it as a list of directories): %s',
+                PATH_SEPARATOR,
+                $this->capath,
+            ));
         }
         // PHP takes the one of the two that the context does not set from php.ini, so both are set, each to
         // something the caller trusts. A file given as the directory adds nothing; OpenSSL would split a name
@@ -113,16 +122,8 @@ final readonly class TlsOptions
         foreach (explode(PATH_SEPARATOR, $capath) as $directory) {
             foreach (@is_dir($directory) ? (@scandir($directory) ?: []) : [] as $name) {
                 $file = $directory . '/' . $name;
-                if (
-                    preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1
-                    // a certificate OpenSSL can load, not an empty, broken or unreadable file, nor a link left behind.
-                    // openssl_x509_read() does not know the TRUSTED form, which OpenSSL loads
-                    && @openssl_x509_read(str_replace(
-                        'TRUSTED CERTIFICATE',
-                        'CERTIFICATE',
-                        (string) @file_get_contents($file),
-                    )) !== false
-                ) {
+                // not an empty, broken or unreadable file, nor a link left behind by a deleted certificate
+                if (preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1 && self::isCertificateFile($file)) {
                     return $file;
                 }
             }
@@ -132,5 +133,22 @@ final readonly class TlsOptions
             . 'rehash; PHP has to be able to list the directory and to read them, mind open_basedir)',
             $capath,
         ));
+    }
+
+    /**
+     * Every PEM block has to be a certificate: OpenSSL loads the whole file and fails on a broken block, while
+     * openssl_x509_read() reads only the first one, and does not know the TRUSTED form, which OpenSSL loads.
+     */
+    private static function isCertificateFile(string $file): bool
+    {
+        $pem = str_replace('TRUSTED CERTIFICATE', 'CERTIFICATE', (string) @file_get_contents($file));
+        $blocks = array_slice(explode('-----BEGIN ', $pem), 1);
+        foreach ($blocks as $block) {
+            if (@openssl_x509_read('-----BEGIN ' . $block) === false) {
+                return false;
+            }
+        }
+
+        return $blocks !== [];
     }
 }

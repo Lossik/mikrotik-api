@@ -48,6 +48,17 @@ final class TlsTest extends TestCase
             self::$dir . '/dirA/00000000.2',
             "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
         );
+        // a certificate followed by a broken one: OpenSSL fails on the whole file
+        file_put_contents(
+            self::$dir . '/dirA/00000000.3',
+            file_get_contents(self::$dir . '/B.crt') . "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        );
+        // two certificates in one file, which OpenSSL loads
+        self::createCaDirectory('dirBundle', 'B');
+        $bundle = (string) (glob(self::$dir . '/dirBundle/*.0') ?: [])[0];
+        file_put_contents($bundle, file_get_contents(self::$dir . '/A.crt'), FILE_APPEND);
+        // one directory, although OpenSSL would take its name for dirB and dirA
+        self::createCaDirectory('dirB' . PATH_SEPARATOR . 'dirA', 'B');
         // the form of "openssl x509 -trustout", which OpenSSL loads too
         self::createCaDirectory('dirTrusted', 'A');
         $trusted = (string) (glob(self::$dir . '/dirTrusted/*.0') ?: [])[0];
@@ -137,6 +148,8 @@ final class TlsTest extends TestCase
         yield 'CA directory without a hashed certificate' => [null, 'dirNone'];
         yield 'empty CA directory name' => [null, ''];
         yield 'CA file named like a list of directories' => ['B' . PATH_SEPARATOR . 'dirA', null];
+        yield 'CA directory named like a list of directories' => [null, 'dirB' . PATH_SEPARATOR . 'dirA'];
+        yield 'CA file and a directory named like a list' => ['B.crt', 'dirB' . PATH_SEPARATOR . 'dirA'];
     }
 
     #[DataProvider('otherAuthoritiesGiven')]
@@ -162,6 +175,7 @@ final class TlsTest extends TestCase
     {
         yield 'CA directory' => [null, 'dirA'];
         yield 'CA directory with a certificate in the trusted form' => [null, 'dirTrusted'];
+        yield 'CA directory with two certificates in one file' => [null, 'dirBundle'];
         yield 'CA directory with two certificates, one of them' => [null, 'dirAB', 'A'];
         yield 'CA directory with two certificates, the other one' => [null, 'dirAB', 'B'];
         yield 'list of CA directories' => [null, 'dirNone' . PATH_SEPARATOR . 'dirA'];
