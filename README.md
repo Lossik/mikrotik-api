@@ -377,7 +377,7 @@ end:
 
 | limit | applies to | counted from |
 |---|---|---|
-| `ApiOptions::$idleTimeout` | `start()`, `execute()` | the last reply to any such command (or sending this one); the rows of a stream do not count, so a talkative `listen` does not hide a stuck `print` |
+| `ApiOptions::$idleTimeout` | `start()`, `execute()` | the last reply to any such command (or sending this one); the rows of a stream do not count, so a talkative `listen` does not hide a stuck `print` (next to a stream without pauses it is noticed a little later, because a sentence received in part counts) |
 | `$idleTimeout` of `startStream()`, `stream()`, `listen()` | that stream | the last byte on the connection: it guards against a dead router, and a quiet stream next to a talkative one is fine |
 | `responseTimeout` | `start()`, `execute()` | sending the command |
 | `cancelTimeout` | a cancelled command | sending `/cancel` |
@@ -386,7 +386,7 @@ end:
 `start()` and `wait()` or between two `poll()` calls): what the router sent meanwhile waits in the socket. The price is
 that the limits stretch by that time. A loop that spends most of its time elsewhere notices a dead router
 correspondingly later, and while callbacks cannot keep up with the rows, the limits hardly advance (measured: a limit
-of 0.7 s ran out after 4 to 10 s).
+of 0.7 s ran out after 3 to 10 s).
 
 ## Charset
 

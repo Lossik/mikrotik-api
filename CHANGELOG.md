@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   `FatalException`, …) instead of a general `ConnectionException` or, after a swallowed exception or `close()`, a
   `TypeError`.
 - The messages of a foreign `.tag` and of `idleTimeout` are worded differently (the exception classes are the same).
+- `Protocol\SentenceReader` is marked `@internal` and lost `readSentence()` and `restartIdleClock()`: the time limits
+  moved to `ApiTransport`.
 - **Supported are only PHP releases patched in November 2026: 8.2.36+, 8.3.37+, 8.4.28+ and 8.5.13+** (among others
   CVE-2026-115560). `composer.json` still says `^8.2`; the CI of this project enforces the minima.
 
