@@ -14,7 +14,8 @@
 # CHR_RUN_DIR (default /tmp/lossik-chr),
 # CHR_PUBLISH=1 (debug only: forward ports on 0.0.0.0 instead of 127.0.0.1).
 #
-# Forwarded ports (container loopback): 18728 -> API 8728, 18729 -> API-SSL 8729, 18722 -> SSH 22.
+# Forwarded ports (container loopback): 18728 -> API 8728, 18729 -> API-SSL 8729, 18722 -> SSH 22,
+# 18080 -> www 80, 18443 -> www-ssl 443 (the REST API; a test that needs it enables these services itself).
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -147,7 +148,7 @@ cmd_start() {
 	qemu-system-x86_64 -m 256 -smp 2 -nographic -monitor none -accel "$accel" \
 		-serial "file:$SERIAL_LOG" \
 		-drive "file=$image,format=raw,if=ide" \
-		-nic "user,model=e1000,hostfwd=tcp:$bind:18728-:8728,hostfwd=tcp:$bind:18729-:8729,hostfwd=tcp:$bind:18722-:22" \
+		-nic "user,model=e1000,hostfwd=tcp:$bind:18728-:8728,hostfwd=tcp:$bind:18729-:8729,hostfwd=tcp:$bind:18722-:22,hostfwd=tcp:$bind:18080-:80,hostfwd=tcp:$bind:18443-:443" \
 		</dev/null >"$QEMU_OUT" 2>&1 &
 	echo $! >"$PID_FILE"
 	sleep 1
@@ -156,7 +157,7 @@ cmd_start() {
 		rm -f "$PID_FILE"
 		die "QEMU exited right after start"
 	fi
-	log "started CHR $CHR_VERSION (pid $(cat "$PID_FILE")), accel=$accel, ports on $bind: API 18728, API-SSL 18729, SSH 18722"
+	log "started CHR $CHR_VERSION (pid $(cat "$PID_FILE")), accel=$accel, ports on $bind: API 18728, API-SSL 18729, SSH 18722, HTTP 18080, HTTPS 18443"
 }
 
 # Both waits share one budget: CHR_BOOT_TIMEOUT seconds from 'start' (from now when 'start' left no stamp).

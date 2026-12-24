@@ -10,6 +10,8 @@ the router ports to the container loopback, so no Docker ports are published and
 | 18728 | API (8728) |
 | 18729 | API-SSL (8729) |
 | 18722 | SSH (22) |
+| 18080 | www (80, REST over HTTP) |
+| 18443 | www-ssl (443, REST over HTTPS; disabled on a fresh router, the tests that need it enable it) |
 
 The CHR image is **downloaded from download.mikrotik.com** (`chr-<version>.img.zip`), checked against the SHA256 in
 `versions.txt` and cached. It is not redistributed: there is no CHR image of ours in any registry. A version missing
