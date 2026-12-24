@@ -149,6 +149,8 @@ With `cafile` or `capath` nothing else is trusted: not the authorities of `opens
 `php.ini`, not the system CA store. `capath` holds the certificates under their hashed names (`openssl rehash`);
 given without `cafile`, PHP has to be able to list the directory and to read a certificate in it (mind
 `open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`.
+`open_basedir` also applies to a `cafile` given without `capath`
+whose name holds `:` (on Windows `;`).
 
 <!-- run: tls-verified -->
 ```php

@@ -115,8 +115,13 @@ final readonly class TlsOptions
                 $file = $directory . '/' . $name;
                 if (
                     preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1
-                    // not an empty or unreadable file, nor a link left behind by a deleted certificate
-                    && str_contains((string) @file_get_contents($file), 'CERTIFICATE-----')
+                    // a certificate OpenSSL can load, not an empty, broken or unreadable file, nor a link left behind.
+                    // openssl_x509_read() does not know the TRUSTED form, which OpenSSL loads
+                    && @openssl_x509_read(str_replace(
+                        'TRUSTED CERTIFICATE',
+                        'CERTIFICATE',
+                        (string) @file_get_contents($file),
+                    )) !== false
                 ) {
                     return $file;
                 }

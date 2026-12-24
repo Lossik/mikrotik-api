@@ -40,9 +40,19 @@ final class TlsTest extends TestCase
             self::$certificates[$name] = self::createCertificate($name);
         }
         self::createCaDirectory('dirA', 'A');
-        // both sort before the certificate and are not one: as a link that points nowhere, and a file left empty
+        // all sort before the certificate and are not one: as a link that points nowhere, a file left empty and a
+        // broken one
         mkdir(self::$dir . '/dirA/00000000.0');
         touch(self::$dir . '/dirA/00000000.1');
+        file_put_contents(
+            self::$dir . '/dirA/00000000.2',
+            "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        );
+        // the form of "openssl x509 -trustout", which OpenSSL loads too
+        self::createCaDirectory('dirTrusted', 'A');
+        $trusted = (string) (glob(self::$dir . '/dirTrusted/*.0') ?: [])[0];
+        $pem = (string) file_get_contents($trusted);
+        file_put_contents($trusted, str_replace(' CERTIFICATE-----', ' TRUSTED CERTIFICATE-----', $pem));
         self::createCaDirectory('dirB', 'B');
         self::createCaDirectory('dirAB', 'A', 'B');
         // a certificate under a name OpenSSL does not look up
@@ -151,6 +161,7 @@ final class TlsTest extends TestCase
     public static function givenAuthorities(): iterable
     {
         yield 'CA directory' => [null, 'dirA'];
+        yield 'CA directory with a certificate in the trusted form' => [null, 'dirTrusted'];
         yield 'CA directory with two certificates, one of them' => [null, 'dirAB', 'A'];
         yield 'CA directory with two certificates, the other one' => [null, 'dirAB', 'B'];
         yield 'list of CA directories' => [null, 'dirNone' . PATH_SEPARATOR . 'dirA'];

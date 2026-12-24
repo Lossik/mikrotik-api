@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   accepted. Now only the given authorities are trusted. If you relied on it, give both. For `capath` given alone PHP
   has to be able to list the directory and to read a certificate under a hashed name in it (`openssl rehash`; mind
   `open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`.
+  A `cafile` whose name holds `:`
+  (on Windows `;`), given without `capath`, is now read by PHP itself, so `open_basedir` applies to it.
   Without `cafile` and `capath` nothing changes.
 
 ## [3.1.0] - 2026-12-24
