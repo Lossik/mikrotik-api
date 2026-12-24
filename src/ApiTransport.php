@@ -14,6 +14,7 @@ use Lossik\DeviceCommunication\Result;
 use Lossik\DeviceCommunication\StreamingTransport;
 use Lossik\DeviceCommunication\TimeoutException;
 use Lossik\DeviceCommunication\TrapException;
+use Lossik\Mikrotik\Api\Protocol\Exchange;
 use Lossik\Mikrotik\Api\Protocol\QueryCompiler;
 use Lossik\Mikrotik\Api\Protocol\Reply;
 use Lossik\Mikrotik\Api\Protocol\SentenceReader;
@@ -44,6 +45,24 @@ final class ApiTransport implements StreamingTransport
 
     private int $lastTag = 0;
 
+    /** @var array<Exchange> the commands that are not finished, by their `.tag` */
+    private array $running = [];
+
+    /** @var array<Exchange> the commands being cancelled, by the `.tag` of their `/cancel` */
+    private array $cancels = [];
+
+    /** Seconds spent outside of reading so far; clock() leaves them out. */
+    private float $paused = 0.0;
+
+    /** Since when the transport has not been reading (by SentenceReader::now()); null = it is reading now. */
+    private ?float $pausedSince;
+
+    /** When the last byte came from the device (by clock()). */
+    private float $lastByteAt = 0.0;
+
+    /** When the last reply to a command without a callback came (by clock()). */
+    private float $lastReplyAt = 0.0;
+
     private readonly bool $convertCharset;
 
     /**
@@ -53,6 +72,7 @@ final class ApiTransport implements StreamingTransport
     {
         $this->stream = $stream;
         $this->reader = new SentenceReader($stream);
+        $this->pausedSince = SentenceReader::now();
         $this->convertCharset = strcasecmp($options->charset, 'UTF-8') !== 0;
     }
 
@@ -159,7 +179,7 @@ final class ApiTransport implements StreamingTransport
      */
     public function execute(Command $command): Result
     {
-        return $this->exchange(self::words($command));
+        return $this->waitFor($this->begin(self::words($command)));
     }
 
     /**
@@ -183,25 +203,12 @@ final class ApiTransport implements StreamingTransport
      */
     public function stream(Command $command, callable $onRow, ?float $idleTimeout = null): void
     {
-        [$reader, $tag] = $this->send(self::words($command));
-        try {
-            $callbackError = $this->readStream($reader, $tag, $onRow, $idleTimeout);
-        } catch (ConnectionException $e) {
-            $this->close();
-            throw $e;
-        }
-        if ($callbackError !== null) {
-            throw $callbackError;
-        }
+        $this->waitFor($this->begin(self::words($command), $onRow(...), $idleTimeout));
     }
 
     public function close(): void
     {
-        if ($this->stream !== null) {
-            @fclose($this->stream);
-        }
-        $this->stream = null;
-        $this->reader = null;
+        $this->fail(new ConnectionException('The transport is closed'));
     }
 
     public function isOpen(): bool
@@ -232,7 +239,7 @@ final class ApiTransport implements StreamingTransport
     private function login(string $user, string $password): void
     {
         try {
-            $challenge = $this->exchange(['/login', '=name=' . $user, '=password=' . $password])->ret;
+            $challenge = $this->waitFor($this->begin(['/login', '=name=' . $user, '=password=' . $password]))->ret;
             if ($challenge === null) {
                 return;
             }
@@ -241,45 +248,46 @@ final class ApiTransport implements StreamingTransport
             }
             // the digest covers the password as the router receives it, i.e. after the charset conversion
             $digest = md5("\x00" . $this->toDevice($password) . (string) hex2bin($challenge));
-            $this->exchange(['/login', '=name=' . $user, '=response=00' . $digest]);
+            $this->waitFor($this->begin(['/login', '=name=' . $user, '=response=00' . $digest]));
         } catch (TrapException $e) {
             throw new AuthenticationException($e->getMessage(), 0, $e);
         }
     }
 
     /**
-     * Sends one command (with a new `.tag`) and reads its response up to `!done`.
+     * Sends a command with a new `.tag`; its replies are handled by pump().
      *
      * @param list<string> $words the command without `.tag`
-     * @throws TrapException
-     * @throws ConnectionException
-     */
-    private function exchange(array $words): Result
-    {
-        [$reader, $tag] = $this->send($words);
-        try {
-            return $this->readResponse($reader, $tag);
-        } catch (ConnectionException $e) {
-            $this->close();
-            throw $e;
-        }
-    }
-
-    /**
-     * Sends one command with a new `.tag` and starts the idle clock.
-     *
-     * @param list<string> $words the command without `.tag`
-     * @return array{SentenceReader, string} the reader and the tag of the command
+     * @param (\Closure(array<string, string>): mixed)|null $onRow null = collect the rows for the Result
+     * @param float|null $idleTimeout the longest silence of the device while streaming to $onRow
      * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
      */
-    private function send(array $words): array
+    private function begin(array $words, ?\Closure $onRow = null, ?float $idleTimeout = null): Exchange
     {
-        $stream = $this->stream;
-        $reader = $this->reader;
-        if ($stream === null || $reader === null) {
-            throw new ConnectionException('The transport is closed');
-        }
+        $tag = $this->send($words);
+        $now = $this->clock();
+        $responseTimeout = $onRow === null ? $this->options->responseTimeout : null;
+
+        return $this->running[$tag] = new Exchange(
+            $tag,
+            $onRow,
+            $onRow === null ? $this->options->idleTimeout : $idleTimeout,
+            $responseTimeout === null ? null : $now + $responseTimeout,
+            'responseTimeout',
+            $now,
+        );
+    }
+
+    /**
+     * @param list<string> $words the command without `.tag`
+     * @return string the new `.tag` it was sent with
+     * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
+     * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     */
+    private function send(array $words): string
+    {
+        $stream = $this->stream ?? throw new ConnectionException('The transport is closed');
         $tag = (string) ++$this->lastTag;
         $bytes = '';
         foreach ([...$words, '.tag=' . $tag] as $word) {
@@ -290,127 +298,280 @@ final class ApiTransport implements StreamingTransport
         try {
             $this->write($stream, $bytes);
         } catch (ConnectionException $e) {
-            $this->close();
+            $this->fail($e);
             throw $e;
         }
-        $reader->restartIdleClock();
 
-        return [$reader, $tag];
+        return $tag;
     }
 
     /**
-     * Reads the replies of the streamed command $tag; cancels it when $onRow returns false or throws.
+     * Hands over no further row of the command, not even one that has already arrived, and sends `/cancel` unless the
+     * device has finished the command (or it was cancelled before).
      *
-     * @param callable(array<string, string>): bool $onRow
-     * @return \Throwable|null what $onRow threw (the command was then cancelled and drained)
+     * @throws ConnectionException writing failed; the transport is closed
+     */
+    private function cancel(Exchange $exchange): void
+    {
+        $exchange->queue = new \SplQueue();
+        if ($exchange->failure !== null || $exchange->commandDone || $exchange->cancelTag !== null) {
+            return;
+        }
+        $cancelTag = $this->send(['/cancel', '=tag=' . $exchange->tag]);
+        $exchange->cancelTag = $cancelTag;
+        $exchange->deadline = $this->clock() + $this->options->cancelTimeout;
+        $exchange->deadlineName = 'cancelTimeout';
+        $this->cancels[$cancelTag] = $exchange;
+    }
+
+    /**
+     * Reads the connection until the command is finished.
+     *
      * @throws TrapException
      * @throws ConnectionException
      */
-    private function readStream(SentenceReader $reader, string $tag, callable $onRow, ?float $idleTimeout): ?\Throwable
+    private function waitFor(Exchange $exchange): Result
     {
-        $traps = [];
-        $callbackError = null;
-        // set once /cancel is sent: its tag, and the time by which both commands must be done
-        $cancelTag = null;
-        $cancelDeadline = null;
-        $commandDone = false;
-        $cancelDone = false;
-        while (true) {
-            $words = array_map(
-                fn (string $word): string => $this->fromDevice($word),
-                $cancelTag === null
-                    ? $reader->readSentence($idleTimeout, null)
-                    : $reader->readSentence(null, $cancelDeadline, 'cancelTimeout'),
-            );
-            $reply = Reply::fromWords($words);
-            if ($cancelTag !== null && $reply->tag === $cancelTag && $reply->type !== '!fatal') {
-                // the replies of /cancel: a !trap means the command had already finished; only its !done matters
-                if ($reply->type === '!done') {
-                    $cancelDone = true;
-                }
-            } else {
-                $this->checkTag($reply, $tag);
-                switch ($reply->type) {
-                    case '!re':
-                        if ($cancelTag !== null) {
-                            break;
-                        }
-                        try {
-                            $continue = $onRow($reply->attributes) !== false;
-                        } catch (\Throwable $e) {
-                            $callbackError = $e;
-                            $continue = false;
-                        }
-                        if (!$continue) {
-                            [, $cancelTag] = $this->send(['/cancel', '=tag=' . $tag]);
-                            $cancelDeadline = SentenceReader::now() + $this->options->cancelTimeout;
-                        }
-                        break;
-                    case '!trap':
-                        if ($cancelTag === null || ($reply->attributes['message'] ?? null) !== 'interrupted') {
-                            $traps[] = $reply->attributes;
-                        }
-                        break;
-                    case '!empty':
-                        break;
-                    case '!done':
-                        $commandDone = true;
-                        break;
-                    case '!fatal':
-                        throw self::fatal($reply);
-                    default:
-                        throw new ProtocolException('Unknown reply sentence type ' . $reply->type);
-                }
-            }
-            if ($commandDone && ($cancelTag === null || $cancelDone)) {
-                if ($traps !== [] && $callbackError === null) {
-                    throw self::trap($traps);
-                }
+        while (!$exchange->isFinished()) {
+            $this->pump(INF);
+        }
+        $error = $exchange->failure ?? $exchange->callbackError;
+        if ($error !== null) {
+            throw $error;
+        }
+        if ($exchange->traps !== []) {
+            throw self::trap($exchange->traps);
+        }
 
-                return $callbackError;
+        return new Result($exchange->rows, $exchange->ret);
+    }
+
+    /**
+     * The one place that reads the connection, for every running command: handles one reply sentence, or (when none
+     * is complete) reads once, for at most one tick of SentenceReader. The time limits are judged before every read.
+     *
+     * @param float $until do not wait for data past this time (by SentenceReader::now())
+     * @return bool true = a sentence was handled
+     * @throws ConnectionException the connection ended; the transport is closed and every running command failed
+     */
+    private function pump(float $until): bool
+    {
+        $reader = $this->reader ?? throw new ConnectionException('The transport is closed');
+        $this->resumeClock();
+        try {
+            $words = $reader->takeSentence();
+            if ($words !== null) {
+                $this->dispatch(Reply::fromWords(array_map(
+                    fn (string $word): string => $this->fromDevice($word),
+                    $words,
+                )));
+
+                return true;
             }
+            if ($reader->isAtEnd()) {
+                throw new ConnectionException('The device closed the connection');
+            }
+            if ($reader->fill(min($until - SentenceReader::now(), $this->timeLeft()))) {
+                $this->lastByteAt = $this->clock();
+            }
+
+            return false;
+        } catch (ConnectionException $e) {
+            $this->fail($e);
+            throw $e;
+        } finally {
+            $this->pauseClock();
         }
     }
 
     /**
-     * @throws TrapException
+     * Hands one reply to the command it belongs to, by its `.tag`. `!fatal` is taken whatever its tag (the device
+     * closes the connection after it). A missing tag counts as a foreign one. Every reply carries the tag except
+     * `!fatal`: the live suite passes on CHR 6.34 … 7.25rc3.
+     *
      * @throws ConnectionException
      */
-    private function readResponse(SentenceReader $reader, string $tag): Result
+    private function dispatch(Reply $reply): void
     {
-        $responseDeadline = $this->options->responseTimeout === null
-            ? null
-            : SentenceReader::now() + $this->options->responseTimeout;
-        $rows = [];
-        $traps = [];
-        while (true) {
-            $words = array_map(
-                fn (string $word): string => $this->fromDevice($word),
-                $reader->readSentence($this->options->idleTimeout, $responseDeadline),
-            );
-            $reply = Reply::fromWords($words);
-            $this->checkTag($reply, $tag);
-            switch ($reply->type) {
-                case '!re':
-                    $rows[] = $reply->attributes;
-                    break;
-                case '!trap':
-                    $traps[] = $reply->attributes;
-                    break;
-                case '!empty':
-                    break;
-                case '!done':
-                    if ($traps !== []) {
-                        throw self::trap($traps);
-                    }
+        if ($reply->type === '!fatal') {
+            throw self::fatal($reply);
+        }
+        $cancelled = $this->cancels[$reply->tag ?? ''] ?? null;
+        if ($cancelled !== null) {
+            // a !trap of /cancel means the command had already finished; only its !done matters
+            if ($reply->type === '!done') {
+                $cancelled->cancelDone = true;
+                $this->forgetFinished($cancelled);
+            }
 
-                    return new Result($rows, $reply->attributes['ret'] ?? null);
-                case '!fatal':
-                    throw self::fatal($reply);
-                default:
-                    throw new ProtocolException('Unknown reply sentence type ' . $reply->type);
+            return;
+        }
+        $exchange = $this->running[$reply->tag ?? ''] ?? null;
+        if ($exchange === null || $exchange->repliesComplete()) {
+            throw new ProtocolException(
+                sprintf('A reply with .tag %s that belongs to no running command', $reply->tag ?? '(none)'),
+            );
+        }
+        if ($exchange->onRow === null) {
+            $this->lastReplyAt = $this->clock();
+        }
+        switch ($reply->type) {
+            case '!re':
+                if ($exchange->cancelTag !== null) {
+                    break;
+                }
+                if ($exchange->onRow === null) {
+                    $exchange->rows[] = $reply->attributes;
+                    break;
+                }
+                $exchange->queue->enqueue($reply->attributes);
+                $this->deliver($exchange, $exchange->onRow);
+                break;
+            case '!trap':
+                // the trap that reports our own /cancel is not an error
+                if ($exchange->cancelTag === null || ($reply->attributes['message'] ?? null) !== 'interrupted') {
+                    $exchange->traps[] = $reply->attributes;
+                }
+                break;
+            case '!empty':
+                break;
+            case '!done':
+                $exchange->ret = $reply->attributes['ret'] ?? null;
+                $exchange->commandDone = true;
+                $this->forgetFinished($exchange);
+                break;
+            default:
+                throw new ProtocolException('Unknown reply sentence type ' . $reply->type);
+        }
+    }
+
+    /**
+     * Calls the callback with the waiting rows. A callback is never nested in itself: a row that arrives while it
+     * runs a command of its own stays in the queue until it returns.
+     *
+     * @param \Closure(array<string, string>): mixed $onRow
+     * @throws ConnectionException
+     */
+    private function deliver(Exchange $exchange, \Closure $onRow): void
+    {
+        if ($exchange->inCallback) {
+            return;
+        }
+        while ($exchange->failure === null && !$exchange->queue->isEmpty()) {
+            $row = $exchange->queue->dequeue();
+            $exchange->inCallback = true;
+            $this->pauseClock();
+            try {
+                $continue = $onRow($row) !== false;
+            } catch (\Throwable $e) {
+                $exchange->callbackError = $e;
+                $continue = false;
+            } finally {
+                $exchange->inCallback = false;
+                $this->resumeClock();
+            }
+            if (!$continue) {
+                $this->cancel($exchange);
             }
         }
+        $this->forgetFinished($exchange);
+    }
+
+    private function forgetFinished(Exchange $exchange): void
+    {
+        if ($exchange->isFinished()) {
+            unset($this->running[$exchange->tag], $this->cancels[$exchange->cancelTag ?? '']);
+        }
+    }
+
+    /**
+     * Closes the connection and ends every command that is not finished with $error; rows that were not handed over
+     * yet are dropped.
+     */
+    private function fail(ConnectionException $error): void
+    {
+        foreach ($this->running as $exchange) {
+            $exchange->failure = $error;
+        }
+        $this->running = [];
+        $this->cancels = [];
+        if ($this->stream !== null) {
+            @fclose($this->stream);
+        }
+        $this->stream = null;
+        $this->reader = null;
+    }
+
+    /**
+     * The clock of the time limits, in seconds. It stands still while the transport is not reading (a callback runs,
+     * the caller does something else): what the device sent meanwhile waits in the socket.
+     */
+    private function clock(): float
+    {
+        return ($this->pausedSince ?? SentenceReader::now()) - $this->paused;
+    }
+
+    private function pauseClock(): void
+    {
+        $this->pausedSince ??= SentenceReader::now();
+    }
+
+    private function resumeClock(): void
+    {
+        if ($this->pausedSince !== null) {
+            $this->paused += SentenceReader::now() - $this->pausedSince;
+            $this->pausedSince = null;
+        }
+    }
+
+    /**
+     * Seconds until the first time limit of the running commands runs out; INF = no limit.
+     *
+     * @throws TimeoutException one has run out
+     */
+    private function timeLeft(): float
+    {
+        $now = $this->clock();
+        $left = INF;
+        foreach ($this->running as $exchange) {
+            if ($exchange->repliesComplete()) {
+                continue;
+            }
+            if ($exchange->deadline !== null && $now >= $exchange->deadline) {
+                throw new TimeoutException(
+                    sprintf('The response did not complete within %s', $exchange->deadlineName),
+                    $exchange->deadlineName,
+                );
+            }
+            // a cancelled command has only the limit of the cancel
+            $idleTimeout = $exchange->cancelTag === null ? $exchange->idleTimeout : null;
+            $silentSince = $this->silentSince($exchange);
+            $idleDeadline = $silentSince + ($idleTimeout ?? INF);
+            if ($now >= $idleDeadline) {
+                throw new TimeoutException(
+                    sprintf('No data from the device for %.1f s (idleTimeout)', $now - $silentSince),
+                    'idleTimeout',
+                );
+            }
+            $left = min($left, $idleDeadline - $now, ($exchange->deadline ?? INF) - $now);
+        }
+
+        return $left;
+    }
+
+    /**
+     * Since when the device has been silent for the command (by clock()). A stream asks whether the device is alive:
+     * any byte counts. A command without a callback waits for its answer, which the rows of a stream must not hide:
+     * only replies to such commands count (to any of them, because the device answers a long line of commands one
+     * after another), and a sentence received in part, which may be one.
+     */
+    private function silentSince(Exchange $exchange): float
+    {
+        $heardAt = $exchange->onRow !== null || $this->reader?->hasPartialSentence() === true
+            ? $this->lastByteAt
+            : $this->lastReplyAt;
+
+        return max($exchange->startedAt, $heardAt);
     }
 
     /**
@@ -453,24 +614,6 @@ final class ApiTransport implements StreamingTransport
         }
 
         return $words;
-    }
-
-    /**
-     * The one place that decides whether a reply belongs to the command: its `.tag` must be the command's tag.
-     * `!fatal` is taken whatever its tag (the device closes the connection after it). A missing tag counts as a
-     * foreign one. Every reply carries the tag except `!fatal`: the live suite passes on CHR 6.34 … 7.25rc3.
-     *
-     * @throws ProtocolException
-     */
-    private function checkTag(Reply $reply, string $tag): void
-    {
-        if ($reply->type !== '!fatal' && $reply->tag !== $tag) {
-            throw new ProtocolException(sprintf(
-                'A reply with .tag %s to the command with .tag %s',
-                $reply->tag ?? '(none)',
-                $tag,
-            ));
-        }
     }
 
     /**
