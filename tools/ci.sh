@@ -98,6 +98,22 @@ composer() {
 export COMPOSER_ALLOW_SUPERUSER=1
 composer --version
 
+# GitHub answers a burst of downloads with HTTP 429, which Composer does not retry; 100 is its exit code for a failed
+# download, any other failure would only repeat. The jitter keeps parallel jobs from coming back together.
+composer_update() {
+	local attempt delay rc
+	for attempt in 1 2 3; do
+		rc=0
+		composer update --no-progress --prefer-dist || rc=$?
+		if [ "$rc" != 100 ] || [ "$attempt" = 3 ]; then
+			return "$rc"
+		fi
+		delay=$((attempt * 60 - 30 + RANDOM % 30))
+		echo "=== ci: a download failed, composer update again in $delay s (attempt $((attempt + 1)) of 3)" >&2
+		sleep "$delay"
+	done
+}
+
 if [ -n "${DC_REF:-}" ]; then
 	step "(3) clone lossik/device-communication, branch $DC_REF"
 	if [ -z "${DC_URL:-}" ]; then
@@ -130,7 +146,7 @@ file_put_contents("composer.dev.json", $json . "\n");
 else
 	step "(5) composer update"
 fi
-composer update --no-progress --prefer-dist
+composer_update
 
 step "(6) composer check-platform-reqs"
 composer check-platform-reqs

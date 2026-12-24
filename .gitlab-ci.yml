@@ -1,3 +1,14 @@
+# Composer downloads the packages from GitHub, which answers bursts of anonymous downloads with HTTP 429: keep them
+# between the jobs, also those of a failed job.
+variables:
+  COMPOSER_CACHE_DIR: $CI_PROJECT_DIR/.cache/composer
+
+cache:
+  key: composer
+  paths:
+    - .cache/composer/
+  when: always
+
 unit:
   image: $PHP_IMAGE
   timeout: 15m
