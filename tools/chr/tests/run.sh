@@ -283,7 +283,8 @@ test_oh5() {
 	tmp_file=$(mktemp)
 	printf '%s stable %s json image official
 ' 7.99.1 "$SHA" >"$tmp_file"
-	out=$(CHR_TEMP_VERSIONS="$tmp_file" plan_live_run "7.99.1" "$tmp_file" && print_plan | head -3)
+	# sed reads the whole plan; head would close the pipe early and print_plan could die by SIGPIPE (pipefail, exit 141)
+	out=$(CHR_TEMP_VERSIONS="$tmp_file" plan_live_run "7.99.1" "$tmp_file" && print_plan | sed -n 1,3p)
 	rm -f "$tmp_file"
 	assert_golden "OH5 unpinned version (CHR_TEMP_VERSIONS)" "$GOLDEN_UNPINNED_ENV" "$out"
 

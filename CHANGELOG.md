@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   failed this way from 23 November 2026. The step now waits for the event (`--settle`). The failures of
   2-3 November, put down to runners without KVM, were most likely the same race.
 - CI workflow: the `/dev/kvm` check moved into "Enable KVM" and says why the job failed.
+- tools/chr: the harness test OH5 died now and then with exit 141 (SIGPIPE) on a loaded runner, before the live suite ran.
 
 ## [3.0.3] - 2026-11-16
 
