@@ -667,17 +667,51 @@ final class ConcurrencyTest extends TestCase
         self::assertSame('responseTimeout', $e->limit);
     }
 
-    /** The device may take its time to finish a cancelled stream: only cancelTimeout applies then. */
-    public function testIdleTimeoutOfAStreamEndsWithItsCancel(): void
+    /**
+     * @return iterable<string, array{\Closure(ApiTransport): RunningCommand}>
+     */
+    public static function commandsWithAShortLimit(): iterable
+    {
+        yield 'idleTimeout of a stream' => [
+            static fn (ApiTransport $t) => $t->startStream(self::listen(), static fn (): bool => true, 0.4),
+        ];
+        yield 'responseTimeout of a command' => [static fn (ApiTransport $t) => $t->start(self::print())];
+    }
+
+    /**
+     * The device may take its time to finish a cancelled command: only cancelTimeout applies then.
+     *
+     * @param \Closure(ApiTransport): RunningCommand $start
+     */
+    #[DataProvider('commandsWithAShortLimit')]
+    public function testOtherLimitsOfACommandEndWithItsCancel(\Closure $start): void
     {
         $router = FakeRouter::script(['recv', 2], ['sleep', 1.0], ['send', [[2, self::DONE], [1, self::DONE]]]);
-        $transport = self::connect($router);
+        $transport = self::connect($router, responseTimeout: 0.4);
 
-        $listen = $transport->startStream(self::listen(), static fn (): bool => true, 0.4);
-        $listen->cancel();
-        $listen->wait();
+        $command = $start($transport);
+        $command->cancel();
+        $command->wait();
 
         self::assertTrue($transport->isOpen());
+    }
+
+    /** The device answers neither the cancel nor the command the callback waits for. */
+    public function testCancelTimeoutRunsAlsoWhileTheCallbackWaitsForACommand(): void
+    {
+        $router = FakeRouter::script(['recv', 1], ['send', [[1, self::row('1')]]]);
+        $transport = self::connect($router, cancelTimeout: 0.4);
+
+        $listen = null;
+        $listen = $transport->startStream(self::listen(), static function () use (&$listen, $transport): bool {
+            self::assertInstanceOf(RunningCommand::class, $listen);
+            $listen->cancel();
+            $transport->execute(self::print());
+
+            return true;
+        });
+
+        self::assertSame('cancelTimeout', self::thrownBy($listen->wait(...), TimeoutException::class)->limit);
     }
 
     /**

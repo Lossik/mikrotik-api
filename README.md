@@ -362,6 +362,8 @@ $leases->wait();
   callback is a `\LogicException`. Do not run a command for every event of a busy stream: when the callback cannot
   keep up, the waiting rows grow without a limit and `poll()` does not return until they are handled. Collect the
   events and run the commands from your loop.
+- **In a callback its own stream counts as running** until the callback returns, so `while ($transport->poll(…))` never
+  ends there; wait for the command you need instead.
 - **`cancel()`** returns at once, the end is reported by `wait()`. After it no row reaches the callback, not even one
   that has already arrived. A cancelled command of `start()` returns the rows read before it;
   a reply that has arrived but was not read yet is lost.
