@@ -18,10 +18,11 @@ final class ApiOptions
      * @param float $connectTimeout the limit for opening the TCP connection
      * @param float $idleTimeout the longest silence between two bytes of a response (measured from the last received
      *                           byte, or from sending the command until the first one); slow responses that keep
-     *                           sending data pass
+     *                           sending data pass. With several commands at once see "Several commands at once" in
+     *                           the README
      * @param float|null $responseTimeout the limit for a whole response, counted from sending the command; null = no
      *                                    limit (a peer that keeps sending one byte at a time is then never cut off)
-     * @param float $cancelTimeout the limit for the device to finish a cancelled stream
+     * @param float $cancelTimeout the limit for the device to finish a cancelled command
      * @param string $charset the charset of the device: 'UTF-8' passes the bytes unchanged; any other charset
      *                        (e.g. 'windows-1250', the default of 2.x) converts every word with iconv both ways
      * @param TlsOptions|null $tls TLS (api-ssl) and how the router is verified; null = plain TCP

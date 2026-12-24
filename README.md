@@ -4,11 +4,9 @@ PHP client for the MikroTik RouterOS API (the binary API protocol on port 8728, 
 [`lossik/device-communication`](https://github.com/Lossik/device-communication): `ApiTransport` is the API
 implementation of its `Transport`, and you talk to the router through its `Client` and `Menu`.
 
-**3.0 is in development on this branch and not released.** It has a new namespace (`Lossik\Mikrotik\Api\`) and is
-built on `lossik/device-communication` 3.0. For the released version see the `2.x` branch and
-`composer require lossik/mikrotik-api:^2.1`. This README describes 3.0; the changes against 2.x are in the
-[changelog](CHANGELOG.md). The links to `lossik/device-communication` point to its repository, whose published
-documentation is that of 2.x; until 3.0 is released, its 3.0 documentation is on its 3.0 development branch.
+This README describes 3.x, a rewrite with a new namespace (`Lossik\Mikrotik\Api\`) on top of
+`lossik/device-communication` 3.x. The `2.x` branch holds the previous line; the changes against it are in the
+[changelog](CHANGELOG.md).
 
 A REST transport is planned as a separate package on top of `lossik/device-communication`; it is not part of this
 package.
@@ -45,14 +43,18 @@ hand, 6.43 accepted the MD5 answer too); 5.26 and 6.33 by hand. From 6.45.9
   network is trusted.
 - **Verified on CHR only**, not on hardware: menus a CHR does not have (`ether` settings of real ports, wireless,
   switch chips) are not covered.
-- The live suite covers TLS (`fingerprint()`, a foreign fingerprint, `unverified()`), `listen` with `/cancel`, `/quit`,
-  the idle timeout and a reboot under `listen`; those tests pass on every version of the matrix, 6.34 included (the
-  reboot test checks that the router really went away; for one difference in the rows of `listen` on 6.x see [Streaming](#streaming)).
+- The live suite covers TLS (`fingerprint()`, a foreign fingerprint, `unverified()`), `listen` with `/cancel`, several
+  commands at once, `/quit`, the idle timeout and a reboot under `listen`; those tests pass on every version of the
+  matrix, 6.34 included (the reboot test checks that the router really went away; for one difference in the rows of
+  `listen` on 6.x see [Streaming](#streaming)).
 
 ## Installation
 
-3.0 has not been released yet, so there is nothing to install. It needs PHP `^8.2`, `ext-openssl`, `ext-iconv` and
-`lossik/device-communication` `^3.0` (see `composer.json`); installation instructions come with the release.
+```
+composer require lossik/mikrotik-api
+```
+
+It needs PHP `^8.2`, `ext-openssl`, `ext-iconv` and `lossik/device-communication` `^3.0` (see `composer.json`).
 
 ## Quick start
 
@@ -121,7 +123,8 @@ All times are seconds, all arguments of `ApiOptions` are named and optional:
 
 The limits apply to the login as well. `idleTimeout` is a silence limit, not a duration limit: **without
 `responseTimeout` a peer that sends one byte now and then is never cut off**, so set it when you cannot trust the
-network.
+network. How the limits apply to several commands at once is in
+[Several commands at once](#several-commands-at-once).
 
 <!-- run: ok -->
 ```php
@@ -288,9 +291,9 @@ $version = $client->version();   // the connection works after the cancel
   started; a row carries the item, not only the changed property; a removed item arrives as `.id` and
   `.dead` = `'true'` and nothing else. On 6.x (measured on 6.34 and 6.49.18) an interface created just before
   `listen` sometimes arrives once more with its state from before the change, ahead of the row with the change.
-- **`idleTimeout`** of `listen` (default `null`) is the longest silence of the router; when it runs out, `listen`
-  throws `TimeoutException` (`->limit === 'idleTimeout'`) and the transport is closed. It is **not** the
-  `idleTimeout` of `ApiOptions`, and `responseTimeout` does not apply to a stream.
+- **`idleTimeout`** of `listen` (default `null`) is the longest silence of the router, not counting the time your
+  callback takes; when it runs out, `listen` throws `TimeoutException` (`->limit === 'idleTimeout'`) and the transport
+  is closed. It is **not** the `idleTimeout` of `ApiOptions`, and `responseTimeout` does not apply to a stream.
 - **There is no keepalive.** TCP keepalive would need `ext-sockets`, which the package does not use. With
   `idleTimeout: null` a router that died without closing the connection (a pulled cable, a firewall that dropped the
   state) is never noticed. Over an unreliable path give `listen` an `idleTimeout` longer than the quietest period
@@ -301,8 +304,89 @@ $version = $client->version();   // the connection works after the cancel
   or throws `ConnectionException`; a router that goes silent instead ends it with `TimeoutException` at
   `idleTimeout`). What holds in every case: with an `idleTimeout`, `listen`
   ends within it; it does not hang; and the next call on that transport throws `ConnectionException`.
-- While `listen` runs, **no other command may use that transport**, including one issued from the callback; open a
-  second connection for that.
+- The callback **may issue commands** on the same transport, see the next section.
+
+## Several commands at once
+
+`start()` and `startStream()` of `ApiTransport` are `execute()` and `stream()` without the waiting: they send the
+command and return a `RunningCommand`. Any number of commands runs on one connection side by side; the router works on
+them concurrently and every reply finds its command by the `.tag`.
+
+```php
+use Lossik\DeviceCommunication\Client;
+use Lossik\DeviceCommunication\Command;
+use Lossik\Mikrotik\Api\ApiTransport;
+
+$transport = ApiTransport::connect('192.0.2.1', 'admin', 'secret');
+$client = new Client($transport);
+
+// two streams side by side; a callback may use the same connection, also through Client and Menu
+$interfaces = $transport->startStream(new Command('/interface', 'listen'), function (array $row) use ($client): bool {
+    $addresses = $client->menu('/ip/address')->print();
+
+    return true;   // false = cancel this stream
+});
+$leases = $transport->startStream(new Command('/ip/dhcp-server/lease', 'listen'), fn (array $row): bool => true);
+
+// two commands sent without waiting for the first one
+$a = $transport->start(new Command('/ip/route', 'print'));
+$b = $transport->start(new Command('/ip/arp', 'print'));
+$routes = $a->wait()->rows;   // the streams keep getting their rows meanwhile
+$arp = $b->wait()->rows;
+
+// a loop of your own
+while ($transport->poll(30.0)) {   // false = nothing runs any more; throws when the connection has ended
+    if ($interfaces->isDone()) {
+        break;
+    }
+    // here after every reply, or after 30 s without one: do something else
+}
+$interfaces->wait();   // throws what ended the stream: a trap, or an exception of the callback
+
+$leases->cancel();     // sends /cancel for this stream only
+$leases->wait();
+```
+
+- **The connection is read only inside `wait()`, `poll()`, `execute()` and `stream()`** (so also inside `Menu`
+  calls). Each of them serves all running commands and calls their callbacks. Nothing happens in the background.
+- **Call `wait()` for every command in the end.** It returns the `Result` or throws the error of that command, and it
+  is the only place that does: a `TrapException` or an exception of a callback never comes out of another command or
+  out of `poll()`. A repeated `wait()` gives the same again; `isDone()` only asks and reads nothing.
+- **A command from a callback:** the rows of the same stream that arrive meanwhile wait in memory and reach the
+  callback after it returns, in order; a callback never runs nested in itself. Waiting for a command from its own
+  callback is a `\LogicException`. Do not run a command for every event of a busy stream: when the callback cannot
+  keep up, the waiting rows grow without a limit and `poll()` does not return until they are handled. Collect the
+  events and run the commands from your loop.
+- **`cancel()`** returns at once, the end is reported by `wait()`. After it no row reaches the callback, not even one
+  that has already arrived. A cancelled command of `start()` returns the rows that came before.
+- **The end of the connection** (EOF, `!fatal`, a time limit, a protocol error, `close()`) ends every command that is
+  not finished, and the `wait()` of each throws the same exception; finished commands keep their results. A stream
+  whose rows are still waiting for its callback is not finished, even when its whole reply has arrived: if a command
+  of the callback finds out that the connection has ended, the waiting rows are dropped and `wait()` of the stream
+  throws. If nobody has read the end yet, they are all delivered.
+- **`listen` belongs to `startStream()`.** With `start()` its rows would pile up in memory and its silence would run
+  out of `idleTimeout`.
+- **Send long lines of commands in batches** and read the replies in between. The router answers a long line one
+  command after another (300 `print`s took 3 to 6 s on an emulated router), and a line of tens of thousands of
+  unread commands blocks the sending and slowed 7.24.5 down for other connections too.
+- **Close the transport with `close()`.** A `RunningCommand`, or a callback that uses the transport, keeps it alive, so
+  `unset($transport)` need not end the connection.
+
+The time limits with several commands; when any of them runs out, the transport is closed and all running commands
+end:
+
+| limit | applies to | counted from |
+|---|---|---|
+| `ApiOptions::$idleTimeout` | `start()`, `execute()` | the last reply to any such command (or sending this one); the rows of a stream do not count, so a talkative `listen` does not hide a stuck `print` |
+| `$idleTimeout` of `startStream()`, `stream()`, `listen()` | that stream | the last byte on the connection: it guards against a dead router, and a quiet stream next to a talkative one is fine |
+| `responseTimeout` | `start()`, `execute()` | sending the command |
+| `cancelTimeout` | a cancelled command | sending `/cancel` |
+
+**Only the time the library spends reading counts**, not the time your code takes (a callback, the work between
+`start()` and `wait()` or between two `poll()` calls): what the router sent meanwhile waits in the socket. The price is
+that the limits stretch by that time. A loop that spends most of its time elsewhere notices a dead router
+correspondingly later, and while callbacks cannot keep up with the rows, the limits hardly advance (measured: a limit
+of 0.7 s ran out after 4 to 10 s).
 
 ## Charset
 
@@ -339,8 +423,10 @@ try {
 
 ## Known limits
 
-- **One command at a time per connection.** The transport has no queue and no locks; do not share it between
-  concurrent users and do not issue a command from inside a `listen` callback. Use one connection per consumer.
+- **One process per connection.** Several commands may run at once, but the transport has no locks: do not share it
+  between processes or threads.
+- **A reply cut short by a reboot can look complete**: a router going down may end running commands with `!done`
+  (measured on 6.49.18 and 7.24.5), so a `ping` or `listen` then returns normally.
 - **`responseTimeout` is off by default**: a peer that sends one byte at a time is never cut off (see Options).
 - **No keepalive** (see Streaming): a dead peer without FIN is noticed only through an `idleTimeout`.
 - **Long silent commands**: `/system/backup/save` and a large `/tool/fetch` can stay silent for longer than the
@@ -373,7 +459,7 @@ try {
     tested (mikrotik-ssh refuses an operand that is not a non-negative integer or an IPv4 address).
 - **Replies are always matched by `.tag`**: every version of the test matrix (6.34 … 7.25rc3) tags every sentence
   except `!fatal`. A router that left a sentence untagged would end the connection with `ProtocolException`.
-- **Not covered by the live tests**: IPv6 hosts, `listen` over TLS.
+- **Not covered by the live tests**: IPv6 hosts, `listen` and several commands at once over TLS.
 
 ## Tests
 

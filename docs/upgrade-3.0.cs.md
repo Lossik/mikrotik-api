@@ -5,7 +5,7 @@ Průvodce pro kód, který dnes používá `lossik/mikrotik-api` 2.x nebo `lossi
 chybou „Class not found“, ne tichou změnou chování. Úplný seznam změn je v `CHANGELOG.md` obou balíků, popis 3.0
 v jejich `README.md`.
 
-**3.0 zatím nevyšla**; instalační pokyny přijdou s vydáním.
+Instalace: `composer require lossik/mikrotik-api:^3.0`, `composer require lossik/mikrotik-ssh:^3.0`.
 
 ## 1. Předpoklady
 
