@@ -218,21 +218,17 @@ final class RawApi
             }
             stream_set_timeout($this->socket, (int) $left, (int) (fmod($left, 1.0) * 1e6));
             $chunk = fread($this->socket, max(1, $count - strlen($data)));
-            if ($chunk === false || ($chunk === '' && feof($this->socket) && !self::timedOut($this->socket))) {
-                throw new \RuntimeException('The router closed the connection');
+            if ($chunk === false || $chunk === '') {
+                // fread() returns false also when only the time ran out; the deadline above reports that
+                if (feof($this->socket)) {
+                    throw new \RuntimeException('The router closed the connection');
+                }
+                continue;
             }
             $data .= $chunk;
         }
 
         return $data;
-    }
-
-    /**
-     * @param resource $socket
-     */
-    private static function timedOut($socket): bool
-    {
-        return stream_get_meta_data($socket)['timed_out'];
     }
 
     private static function encodeLength(int $length): string
