@@ -286,6 +286,31 @@ final class ConcurrencyTest extends TestCase
         self::assertFalse($transport->isOpen());
     }
 
+    /** The command is done, only its callback is still running: a further row is a protocol error, not an event. */
+    public function testRowAfterTheEndOfAStreamWhoseCallbackIsRunningIsAProtocolError(): void
+    {
+        $router = FakeRouter::script(
+            ['recv', 1],
+            ['send', [[1, self::row('1')]]],
+            ['recv', 2],
+            ['send', [[1, self::DONE], [1, self::row('late')], [2, self::DONE]]],
+        );
+        $transport = self::connect($router);
+
+        $seen = [];
+        $listen = $transport->startStream(self::listen(), static function (array $row) use (&$seen, $transport): bool {
+            $seen[] = $row['v'];
+            if ($row['v'] === '1') {
+                $transport->execute(self::print());
+            }
+
+            return true;
+        });
+
+        self::thrownBy($listen->wait(...), ProtocolException::class);
+        self::assertSame(['1'], $seen);
+    }
+
     /**
      * What arrives while the callback runs `print`: a row of the listen, then these sentences.
      *

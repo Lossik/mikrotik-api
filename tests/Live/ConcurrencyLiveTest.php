@@ -89,7 +89,8 @@ final class ConcurrencyLiveTest extends LiveTestCase
     {
         $transport = $this->transport();
 
-        $ping = $transport->start(new Command('/', 'ping', ['address' => '127.0.0.1', 'count' => '3']));
+        // a minute long: the router may stall for seconds, and the test ends it by cancel() anyway
+        $ping = $transport->start(new Command('/', 'ping', ['address' => '127.0.0.1', 'count' => '60']));
         $refused = $transport->start(new Command('/', 'lossik-live-nonexistent'));
         $identity = $transport->start(new Command('/system/identity', 'print'));
 
@@ -101,7 +102,10 @@ final class ConcurrencyLiveTest extends LiveTestCase
         } catch (TrapException $e) {
             self::assertNotSame([], $e->traps());
         }
-        self::assertGreaterThanOrEqual(3, count($ping->wait()->rows));
+
+        $ping->cancel();
+        self::assertLessThan(60, count($ping->wait()->rows));
+        self::assertTrue($transport->isOpen());
     }
 
     public function testQuitEndsEveryRunningCommand(): void
