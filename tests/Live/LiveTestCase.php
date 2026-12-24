@@ -16,10 +16,10 @@ use PHPUnit\Framework\TestCase;
  * test in `finally`.
  *
  * The clean-up runs inside the time limit of every test (PHPUnit measures setUp, the test and tearDown together):
- * 15 `print`s plus the removals, on a router that now and then stalls for seconds (GitLab issue 10: 6.49.20 on GitHub,
- * `Execution aborted after 10 seconds` in tearDown, the rest of the suite green). The live classes are therefore
- * `#[Large]` (60 s), not `#[Medium]` (10 s); a router that stops answering is still caught by the per-sentence
- * timeout of {@see RawApi}.
+ * a `print` of a dozen menus plus the removals, on a router that now and then stalls for seconds (GitLab issue 10:
+ * 6.49.20 on GitHub, `Execution aborted after 10 seconds` in tearDown, the rest of the suite green). The live classes
+ * are therefore `#[Large]` (60 s), not `#[Medium]` (10 s); a router that stops answering is still caught by the
+ * per-sentence timeout of {@see RawApi}.
  *
  * The test of the router reboot (ZRebootLiveTest) must run last; it announces the reboot, and every test that runs
  * after it fails instead of talking to a router that is gone.
@@ -41,16 +41,27 @@ abstract class LiveTestCase extends TestCase
         '/ip/arp',
         '/ip/address',
         '/ppp/secret',
+        '/system/script',
+        '/interface/bridge',
+    ];
+
+    /**
+     * Cleaned only after a test that called usesDhcpMenus(). After the cycle of an IPv6 binding RouterOS blocks its
+     * DHCP menus for a while, for every client, while the other menus answer: about 20 s on 7.12.2, more than
+     * 10 s twice and once over 4 minutes on 6.49.18 (28 tests in a row failed in the clean-up, all with their
+     * assertions passed). Reading them after every test turned tests red that have nothing to do with DHCP.
+     */
+    private const TAGGED_DHCP_MENUS = [
         '/ip/dhcp-server/lease',
         '/ipv6/dhcp-server/binding',
         '/ipv6/pool',
-        '/system/script',
-        '/interface/bridge',
     ];
 
     private static bool $routerRebooted = false;
 
     protected Env $env;
+
+    private bool $usesDhcpMenus = false;
 
     /** @var list<ApiTransport> */
     private array $transports = [];
@@ -93,6 +104,14 @@ abstract class LiveTestCase extends TestCase
     }
 
     /**
+     * Called by a test that creates items in the DHCP menus: the clean-up reads them too.
+     */
+    protected function usesDhcpMenus(): void
+    {
+        $this->usesDhcpMenus = true;
+    }
+
+    /**
      * Called by the reboot test before it makes the router restart.
      */
     protected static function routerWillReboot(): void
@@ -104,7 +123,8 @@ abstract class LiveTestCase extends TestCase
     {
         $raw = RawApi::connect($this->env);
         try {
-            foreach (self::TAGGED_MENUS as $menu) {
+            $menus = [...self::TAGGED_MENUS, ...($this->usesDhcpMenus ? self::TAGGED_DHCP_MENUS : [])];
+            foreach ($menus as $menu) {
                 foreach ($raw->rows($menu . '/print', ['?comment=' . self::TAG, '=.proplist=.id']) as $row) {
                     $raw->rows($menu . '/remove', ['=.id=' . $row['.id']]);
                 }

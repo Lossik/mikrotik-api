@@ -14,8 +14,8 @@ use PHPUnit\Framework\Attributes\Large;
  * Client and Menu over ApiTransport against a real RouterOS: update and delete of several items (plan L4), the
  * answers behind U5 (L10) and the menus the first consumer uses (L14).
  *
- * Large, not Medium: after the binding cycle of /ipv6/dhcp-server/binding, RouterOS 7.12.2 kept its DHCP menus
- * blocked for about 20 s, also for an independent client.
+ * After the cycle of /ipv6/dhcp-server/binding RouterOS keeps its DHCP menus blocked for a while (see
+ * LiveTestCase::TAGGED_DHCP_MENUS): no test after it may read them.
  */
 #[Group('live')]
 #[Large]
@@ -24,6 +24,13 @@ final class MenuLiveTest extends LiveTestCase
     private const ID_PATTERN = '/^\*[0-9A-F]+$/';
 
     private const LIST = 'lossik-live-menu';
+
+    /** Declared (so run) before the IPv6 binding cycle, which blocks the DHCP menus for a while. */
+    public function testDhcpServerCanBePrinted(): void
+    {
+        // the CHR has no DHCP server and the live tests add none
+        self::assertSame([], $this->client()->menu('/ip/dhcp-server')->print());
+    }
 
     /**
      * The attributes `add` needs on each menu, as RouterOS itself demands them (its `!trap` "missing =parent=" and
@@ -75,6 +82,9 @@ final class MenuLiveTest extends LiveTestCase
     #[DataProvider('menus')]
     public function testAddPrintUpdateDeleteOnTheMenu(string $path, array $attributes, array $requires = []): void
     {
+        if (str_contains($path, '/dhcp-server/')) {
+            $this->usesDhcpMenus();
+        }
         $raw = $this->raw();
         foreach ($requires as [$command, $words]) {
             $raw->rows($command, [...$words, '=comment=' . self::TAG]);
@@ -130,12 +140,6 @@ final class MenuLiveTest extends LiveTestCase
             sort($expected);
             self::assertSame($expected, $keys);
         }
-    }
-
-    public function testDhcpServerCanBePrinted(): void
-    {
-        // the CHR has no DHCP server and the live tests add none
-        self::assertSame([], $this->client()->menu('/ip/dhcp-server')->print());
     }
 
     public function testIdentityCanBeSetAndTheNameIsRestored(): void

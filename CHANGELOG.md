@@ -42,6 +42,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   2-3 November, put down to runners without KVM, were most likely the same race.
 - CI workflow: the `/dev/kvm` check moved into "Enable KVM" and says why the job failed.
 - tools/chr: the harness test OH5 died now and then with exit 141 (SIGPIPE) on a loaded runner, before the live suite ran.
+- Live suite: after the cycle of an IPv6 binding RouterOS blocks its DHCP menus for a while (6.49.18, 7.12.2), and the
+  clean-up that read them after every test failed tests that have nothing to do with DHCP. Only the tests that use those
+  menus clean them now.
 
 ## [3.0.3] - 2026-11-16
 
