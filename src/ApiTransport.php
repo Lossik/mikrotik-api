@@ -192,19 +192,21 @@ final class ApiTransport implements StreamingTransport
      * Runs a long-running command (`listen`, `monitor`, …) and hands every row to $onRow as it arrives.
      *
      * The stream ends when the device finishes the command (`!done`). When $onRow returns false, or throws, the
-     * command is cancelled: `/cancel` with its own `.tag` is sent, no further row reaches $onRow, and the replies
-     * are read until both the command and `/cancel` are done (in any order, within cancelTimeout). The transport is
-     * then usable again; an exception of $onRow is rethrown after that. The `!trap` of the command that reports
-     * the cancel (`interrupted`) and a `!trap` of `/cancel` itself (the command had already finished) are not
-     * errors. $onRow may run other commands on this transport; the rows that arrive meanwhile reach it after it
+     * command is cancelled: `/cancel` with its own `.tag` is sent (unless the device has finished the command),
+     * no further row reaches $onRow, and the replies are read until both the command and `/cancel` are done (in any
+     * order, within cancelTimeout). The transport is then usable again; an exception of $onRow is rethrown after that
+     * (when the connection ends before that, the ConnectionException is thrown instead). The `!trap` of the command
+     * that reports the cancel (`interrupted`) and a `!trap` of `/cancel` itself (the command had already finished) are
+     * not errors. $onRow may run other commands on this transport; the rows that arrive meanwhile reach it after it
      * returns, in order. There is no keepalive.
      *
      * @param callable(array<string, string>): bool $onRow returns false = cancel
      * @param float|null $idleTimeout the longest silence of the device while streaming, without the time spent in
      *                                callbacks; null = no limit
      * @throws TrapException the device refused the command (the transport stays open)
-     * @throws TimeoutException idleTimeout ran out while streaming ('idleTimeout'), or the device did not finish
-     *                          the cancelled command within cancelTimeout ('cancelTimeout'); the transport is closed
+     * @throws TimeoutException idleTimeout ran out while streaming ('idleTimeout'), the device did not finish the
+     *                          cancelled command within cancelTimeout ('cancelTimeout'), or a limit of another
+     *                          running command ran out; the transport is closed
      * @throws ConnectionException the transport is closed, or got closed by this call (EOF, `!fatal`, protocol
      *                             error)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
@@ -542,6 +544,8 @@ final class ApiTransport implements StreamingTransport
             } finally {
                 $exchange->inCallback = false;
                 $this->resumeClock();
+                // the callback may have read the connection for a command of its own; its time does not count
+                $exchange->idleFrom = $this->clock();
             }
             if (!$continue) {
                 $this->cancel($exchange);
@@ -616,8 +620,9 @@ final class ApiTransport implements StreamingTransport
                     $exchange->deadlineName,
                 );
             }
-            // a cancelled command has only the limit of the cancel
-            $idleTimeout = $exchange->cancelTag === null ? $exchange->idleTimeout : null;
+            // a cancelled command has only the limit of the cancel; the time of a callback does not count, not even
+            // when it waits for a command of its own (that one has its own limits)
+            $idleTimeout = $exchange->cancelTag === null && !$exchange->inCallback ? $exchange->idleTimeout : null;
             $silentSince = $this->silentSince($exchange);
             $idleDeadline = $silentSince + ($idleTimeout ?? INF);
             if ($now >= $idleDeadline) {
@@ -644,7 +649,7 @@ final class ApiTransport implements StreamingTransport
             ? $this->lastByteAt
             : $this->lastReplyAt;
 
-        return max($exchange->startedAt, $heardAt);
+        return max($exchange->idleFrom, $heardAt);
     }
 
     /**

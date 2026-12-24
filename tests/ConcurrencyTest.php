@@ -360,6 +360,43 @@ final class ConcurrencyTest extends TestCase
         self::assertSame(['1'], $seen);
     }
 
+    public function testStreamIsNotDoneUntilTheCallbackOfItsLastRowReturns(): void
+    {
+        $router = FakeRouter::script(
+            ['recv', 1],
+            ['send', [[1, self::row('1')]]],
+            ['recv', 2],
+            ['send', [[1, self::DONE], [2, self::DONE]]],
+        );
+        $transport = self::connect($router);
+
+        $done = null;
+        $listen = null;
+        $listen = $transport->startStream(self::listen(), static function () use (&$listen, &$done, $transport): bool {
+            self::assertInstanceOf(RunningCommand::class, $listen);
+            $transport->execute(self::print());
+            $done = $listen->isDone();
+
+            return true;
+        });
+        $listen->wait();
+
+        self::assertFalse($done);
+        self::assertTrue($listen->isDone());
+    }
+
+    /** The callback threw, but the connection ended before the stream was cancelled. */
+    public function testEndOfTheConnectionWinsOverTheExceptionOfTheCallback(): void
+    {
+        $router = FakeRouter::script(['recv', 1], ['send', [[1, self::row('1')]]], ['recv', 2], ['eof']);
+        $transport = self::connect($router);
+
+        $listen = $transport->startStream(self::listen(), static fn (): bool => throw new \DomainException('callback'));
+
+        $end = self::thrownBy($listen->wait(...), ConnectionException::class);
+        self::assertSame($end, self::thrownBy($listen->wait(...), ConnectionException::class));
+    }
+
     public function testCompleteReplyIsDeliveredWholeWhenNobodyHasReadTheEndOfTheConnection(): void
     {
         $router = FakeRouter::script(
@@ -590,6 +627,26 @@ final class ConcurrencyTest extends TestCase
         self::assertSame(['1'], self::values($command->wait()));
     }
 
+    /** The reply of the print waits in the socket while the callback of another command is busy. */
+    public function testTimeOfACallbackDoesNotCountIntoTheLimitsOfOtherCommands(): void
+    {
+        $router = FakeRouter::script(
+            ['recv', 2],
+            ['send', [[1, self::row('event')]]],
+            ['sleep', 0.1],
+            ['send', [[2, self::row('p')], [2, self::DONE]]],
+        );
+        $transport = self::connect($router, idleTimeout: 0.5, responseTimeout: 0.5);
+
+        $transport->startStream(self::listen(), static function (): bool {
+            usleep(900_000);
+
+            return true;
+        });
+
+        self::assertSame(['p'], self::values($transport->execute(self::print())));
+    }
+
     public function testResponseTimeoutAppliesToCommandsAndNotToStreams(): void
     {
         $router = FakeRouter::script(['recv', 1], ['sleep', 0.8], ['send', [[1, self::DONE]]]);
@@ -612,6 +669,63 @@ final class ConcurrencyTest extends TestCase
         $listen->wait();
 
         self::assertTrue($transport->isOpen());
+    }
+
+    /**
+     * What the callback does with the connection, and what the router does meanwhile.
+     *
+     * @return iterable<string, array{\Closure(ApiTransport): mixed, list<Step>}>
+     */
+    public static function slowWorkOfACallback(): iterable
+    {
+        yield 'a slow command' => [
+            static fn (ApiTransport $t): Result => $t->execute(self::print()),
+            [['recv', 2], ['sleep', 1.0], ['send', [[2, self::DONE]]]],
+        ];
+        yield 'poll() until its timeout' => [static fn (ApiTransport $t): bool => $t->poll(0.8), [['sleep', 1.0]]];
+    }
+
+    /**
+     * The idleTimeout of a stream does not count the time of its callback, whatever the callback does meanwhile.
+     *
+     * @param \Closure(ApiTransport): mixed $work
+     * @param list<Step> $meanwhile
+     */
+    #[DataProvider('slowWorkOfACallback')]
+    public function testIdleTimeoutOfAStreamDoesNotRunWhileItsCallbackUsesTheConnection(
+        \Closure $work,
+        array $meanwhile,
+    ): void {
+        $router = FakeRouter::script(
+            ['recv', 1],
+            ['send', [[1, self::row('1')]]],
+            ...$meanwhile,
+            ...[['send', [[1, self::row('2')], [1, self::DONE]]]],
+        );
+        $transport = self::connect($router);
+
+        $seen = [];
+        $transport->stream(self::listen(), static function (array $row) use (&$seen, $transport, $work): bool {
+            $seen[] = $row['v'];
+            if ($row['v'] === '1') {
+                $work($transport);
+            }
+
+            return true;
+        }, 0.6);
+
+        self::assertSame(['1', '2'], $seen);
+    }
+
+    /** The device goes silent after the row: the limit of startStream() ends the stream. */
+    public function testIdleTimeoutOfAStartedStreamRunsOut(): void
+    {
+        $router = FakeRouter::script(['recv', 1], ['send', [[1, self::row('1')]]]);
+        $transport = self::connect($router);
+
+        $listen = $transport->startStream(self::listen(), static fn (): bool => true, 0.4);
+
+        self::assertSame('idleTimeout', self::thrownBy($listen->wait(...), TimeoutException::class)->limit);
     }
 
     /** The callback of the last row runs a slow command: the device owes nothing to the finished stream. */

@@ -116,8 +116,8 @@ All times are seconds, all arguments of `ApiOptions` are named and optional:
 | `port` | `null` | the API port; `null` = **8728**, or **8729** when `tls` is set (`ApiOptions::effectivePort()`) |
 | `connectTimeout` | `10.0` | time allowed for opening the connection; a failure that took that long is a `TimeoutException` with `->limit === 'connectTimeout'` (2.x: 3 s) |
 | `idleTimeout` | `60.0` | the longest silence of the router while a response is read: counted from sending the command until its first byte and from every received byte on. A slow response that keeps sending data passes. Also the write timeout |
-| `responseTimeout` | `null` | the limit for a whole response, counted from sending the command; `null` = none. Not applied to `listen` |
-| `cancelTimeout` | `10.0` | how long the router has to finish a cancelled stream |
+| `responseTimeout` | `null` | the limit for a whole response, counted from sending the command; `null` = none. Not applied to streams (`listen`) |
+| `cancelTimeout` | `10.0` | how long the router has to finish a cancelled command |
 | `charset` | `'UTF-8'` | the charset of the router, see [Charset](#charset) |
 | `tls` | `null` | `TlsOptions`; `null` = plain TCP, see [TLS](#tls) |
 
@@ -304,14 +304,16 @@ $version = $client->version();   // the connection works after the cancel
 - **A rebooting router** ends `listen` in no fixed way (measured on 7.24.5: it returns normally after `!done`,
   or throws `ConnectionException`; a router that goes silent instead ends it with `TimeoutException` at
   `idleTimeout`). What holds in every case: with an `idleTimeout`, `listen`
-  ends within it; it does not hang; and the next call on that transport throws `ConnectionException`.
+  ends within it (not counting the time of your callback); it does not hang; and the next call on that transport
+  throws `ConnectionException`.
 - The callback **may issue commands** on the same transport, see the next section.
 
 ## Several commands at once
 
 `start()` and `startStream()` of `ApiTransport` are `execute()` and `stream()` without the waiting: they send the
 command and return a `RunningCommand`. Any number of commands runs on one connection side by side; the router works on
-them concurrently and every reply finds its command by the `.tag`.
+them concurrently (measured: a `print` ends while a `ping` sent before it still runs) and every reply finds its command
+by the `.tag`.
 
 ```php
 use Lossik\DeviceCommunication\Client;
@@ -352,14 +354,17 @@ $leases->wait();
   calls). Each of them serves all running commands and calls their callbacks. Nothing happens in the background.
 - **Call `wait()` for every command in the end.** It returns the `Result` or throws the error of that command, and it
   is the only place that does: a `TrapException` or an exception of a callback never comes out of another command or
-  out of `poll()`. A repeated `wait()` gives the same again; `isDone()` only asks and reads nothing.
+  out of `poll()`. When the connection ends before a stream is cancelled after an exception of its callback, `wait()`
+  throws the end of the connection instead. A repeated `wait()` gives the same again; `isDone()` only asks and reads
+  nothing.
 - **A command from a callback:** the rows of the same stream that arrive meanwhile wait in memory and reach the
   callback after it returns, in order; a callback never runs nested in itself. Waiting for a command from its own
   callback is a `\LogicException`. Do not run a command for every event of a busy stream: when the callback cannot
   keep up, the waiting rows grow without a limit and `poll()` does not return until they are handled. Collect the
   events and run the commands from your loop.
 - **`cancel()`** returns at once, the end is reported by `wait()`. After it no row reaches the callback, not even one
-  that has already arrived. A cancelled command of `start()` returns the rows that came before.
+  that has already arrived. A cancelled command of `start()` returns the rows read before it;
+  a reply that has arrived but was not read yet is lost.
 - **The end of the connection** (EOF, `!fatal`, a time limit, a protocol error, `close()`) ends every command that is
   not finished, and the `wait()` of each throws the same exception; finished commands keep their results. A stream
   whose rows are still waiting for its callback is not finished, even when its whole reply has arrived: if a command
@@ -367,9 +372,9 @@ $leases->wait();
   throws. If nobody has read the end yet, they are all delivered.
 - **`listen` belongs to `startStream()`.** With `start()` its rows would pile up in memory and its silence would run
   out of `idleTimeout`.
-- **Send long lines of commands in batches** and read the replies in between. The router answers a long line one
-  command after another (300 `print`s took 3 to 6 s on an emulated router), and a line of tens of thousands of
-  unread commands blocks the sending and slowed 7.24.5 down for other connections too.
+- **Send long lines of commands in batches** and read the replies in between. A long line of `print`s was
+  answered one after another (300 of them took 3 to 6 s on an emulated 6.49.18 and 7.24.5), and a line of tens of
+  thousands of unread commands blocks the sending and slowed 7.24.5 down for other connections too.
 - **Close the transport with `close()`.** A `RunningCommand`, or a callback that uses the transport, keeps it alive, so
   `unset($transport)` need not end the connection.
 
@@ -378,13 +383,14 @@ end:
 
 | limit | applies to | counted from |
 |---|---|---|
-| `ApiOptions::$idleTimeout` | `start()`, `execute()` | the last reply to any such command (or sending this one); the rows of a stream do not count, so a talkative `listen` does not hide a stuck `print` (next to a stream without pauses it is noticed a little later, because a sentence received in part counts) |
-| `$idleTimeout` of `startStream()`, `stream()`, `listen()` | that stream | the last byte on the connection: it guards against a dead router, and a quiet stream next to a talkative one is fine |
+| `ApiOptions::$idleTimeout` | `start()`, `execute()` | the last reply to any such command (or sending this one); the rows of a stream do not count, so a talkative `listen` does not hide a stuck `print` (next to a stream that never pauses it may be noticed later, because a sentence received in part counts; `responseTimeout` is the firm limit) |
+| `$idleTimeout` of `startStream()`, `stream()`, `listen()` | that stream, except while its callback runs | the last byte on the connection: it guards against a dead router, and a quiet stream next to a talkative one is fine |
 | `responseTimeout` | `start()`, `execute()` | sending the command |
-| `cancelTimeout` | a cancelled command | sending `/cancel` |
+| `cancelTimeout` | a cancelled command (its other limits end with the cancel) | sending `/cancel` |
 
 **Only the time the library spends reading counts**, not the time your code takes (a callback, the work between
-`start()` and `wait()` or between two `poll()` calls): what the router sent meanwhile waits in the socket. The price is
+`start()` and `wait()` or between two `poll()` calls): what the router sent meanwhile waits in the socket. A command
+issued from a callback has its own limits; the `idleTimeout` of the stream does not run meanwhile. The price is
 that the limits stretch by that time. A loop that spends most of its time elsewhere notices a dead router
 correspondingly later, and while callbacks cannot keep up with the rows, the limits hardly advance (measured: a limit
 of 0.7 s ran out after 3 to 10 s).

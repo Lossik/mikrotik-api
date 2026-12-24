@@ -34,13 +34,14 @@ final class RunningCommand
      * Reads the connection until this command is finished; the rows of the other running commands reach their
      * callbacks meanwhile. A further call returns or throws the same again.
      *
-     * @return Result the rows (those that arrived before cancel(), when it was cancelled); a command of startStream()
-     *                has none, its callback got them
+     * @return Result the rows (of a cancelled command those read before cancel(): a reply that waited unread is
+     *                lost); a command of startStream() has none, its callback got them
      * @throws TrapException the device refused the command (the transport stays open)
      * @throws ConnectionException the connection ended before the command was finished: EOF, a time limit of any
      *                             running command, `!fatal`, a protocol error, ApiTransport::close()
      * @throws \LogicException called while the callback of this command is running (the transport stays open)
-     * @throws \Throwable what the callback of the command threw (the command was cancelled then)
+     * @throws \Throwable what the callback of the command threw (the command was cancelled then); a
+     *                    ConnectionException instead when the connection ended before the cancel was finished
      */
     public function wait(): Result
     {
@@ -48,9 +49,10 @@ final class RunningCommand
     }
 
     /**
-     * Sends `/cancel` for this command and returns at once: the end is reported by wait() or isDone(), and the device
-     * has to finish the command within cancelTimeout. No further row reaches the callback, not even one that has
-     * already arrived. Does nothing when the device has finished the command or it was cancelled before.
+     * Sends `/cancel` for this command and returns at once: the end is reported by wait() or isDone(). The device has
+     * to finish the command within cancelTimeout, which replaces its other limits. No further row reaches the
+     * callback, not even one that has already arrived. Sends nothing when the device has finished the command, the
+     * command was cancelled before or the connection has ended.
      *
      * @throws ConnectionException writing failed; the transport is closed
      */

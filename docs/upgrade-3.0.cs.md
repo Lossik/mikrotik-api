@@ -12,7 +12,8 @@ Instalace: `composer require lossik/mikrotik-api:^3.0`, `composer require lossik
 - **PHP** `^8.2`; podporované jsou jen opravené verze **8.2.36+, 8.3.37+, 8.4.28+ a 8.5.13+** (bezpečnostní
   vydání z 19. 11. 2026, mj. CVE-2026-115560; „PHP2Shell“ opravilo už předchozí). Composer opravené a neopravené sestavení nerozliší, minima hlídá jen CI těchto
   balíků.
-- **Balíky**: oba stojí na `lossik/device-communication` `^3.0`. `lossik/mikrotik-ssh` 3.0 potřebuje
+- **Balíky**: oba stojí na `lossik/device-communication` 3.x (`mikrotik-api` od 3.1 na `^3.1`).
+  `lossik/mikrotik-ssh` 3.0 potřebuje
   **phpseclib 3** (`^3.0.57`, oprava CVE-2026-84308) místo phpseclib 2. Composer drží v projektu jedinou verzi
   `phpseclib/phpseclib`: **projekt, který má `phpseclib/phpseclib ^2` i jinde, nenainstaluje `mikrotik-ssh` 3.0,
   dokud ten kód nepřevede na phpseclib 3.**

@@ -29,7 +29,7 @@ final class Exchange
     /** The callback is running now. */
     public bool $inCallback = false;
 
-    /** What the callback threw; the command was cancelled then. */
+    /** What the callback threw; the command was cancelled then, unless the device had finished it. */
     public ?\Throwable $callbackError = null;
 
     /** What ended the connection before the command was finished. */
@@ -49,7 +49,8 @@ final class Exchange
      * @param float|null $idleTimeout the longest silence, in seconds; null = no limit
      * @param float|null $deadline the time by which the replies must be complete; null = none
      * @param string $deadlineName the name of the limit behind $deadline, for the TimeoutException
-     * @param float $startedAt when the command was sent; the times are those of the clock of ApiTransport
+     * @param float $idleFrom silence before this time does not count: when the command was sent, later when its
+     *                        callback returned the last time; the times are those of the clock of ApiTransport
      */
     public function __construct(
         public readonly string $tag,
@@ -57,7 +58,7 @@ final class Exchange
         public readonly ?float $idleTimeout,
         public ?float $deadline,
         public string $deadlineName,
-        public readonly float $startedAt,
+        public float $idleFrom,
     ) {
         $this->queue = new \SplQueue();
     }

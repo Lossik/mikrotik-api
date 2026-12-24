@@ -22,7 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   `listen` arrived meanwhile. The rows wait and reach the callback after it returns.
 - When the connection ends inside a `listen` callback, `listen` throws what ended it (`TimeoutException`,
   `FatalException`, …) instead of a general `ConnectionException` or, after a swallowed exception or `close()`, a
-  `TypeError`.
+  `TypeError`. That includes a `close()` in the callback of the last row, which passed unnoticed when the end of the
+  reply had already been received.
 - The messages of a foreign `.tag` and of `idleTimeout` are worded differently (the exception classes are the same).
 - `Protocol\SentenceReader` is marked `@internal` and lost `readSentence()` and `restartIdleClock()`: the time limits
   moved to `ApiTransport`.
