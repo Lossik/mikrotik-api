@@ -20,14 +20,15 @@ namespace Lossik\Mikrotik\Api\Tests\Support;
  * - `['recv', n]` waits until n commands have arrived,
  * - `['send', [[n, words], …]]` sends sentences in one write, each with the `.tag` of command n (null = without
  *   a tag, a string = that tag),
- * - `['flood', n, seconds]` sends `!re =v=f…` of command n without a pause; the rows differ in length, so reads of
- *   the client end inside a sentence,
+ * - `['flood', n, type, seconds]` sends sentences `<type> =v=f…` of command n without a pause; they differ in length,
+ *   so reads of the client end inside a sentence. `!re` only to a stream: a command without a callback collects the
+ *   rows, and on a fast machine they exhaust the memory of the test; give it `!empty`,
  * - `['sleep', seconds]`, `['eof']` (closes the connection).
  * After the last step the router only records what the client sends.
  *
  * @phpstan-type Sentence array{int|string|null, list<string>}
  * @phpstan-type Wait array{'recv', int}|array{'sleep', float}
- * @phpstan-type Step Wait|array{'send', list<Sentence>}|array{'flood', int, float}|array{'eof'}
+ * @phpstan-type Step Wait|array{'send', list<Sentence>}|array{'flood', int, '!re'|'!empty', float}|array{'eof'}
  */
 final class FakeRouter
 {

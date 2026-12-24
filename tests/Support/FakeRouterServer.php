@@ -400,12 +400,13 @@ final class FakeRouterServer
                     $this->send($bytes);
                     break;
                 case 'flood':
-                    $rows = '';
+                    $block = '';
                     for ($length = 1; $length <= 100; $length++) {
-                        $rows .= $this->sentence(['!re', '=v=' . str_repeat('f', $length)], $tags[$step[1] - 1]);
+                        $words = [$step[2], '=v=' . str_repeat('f', $length)];
+                        $block .= $this->sentence($words, $tags[$step[1] - 1]);
                     }
-                    for ($end = hrtime(true) + $step[2] * 1e9; hrtime(true) < $end;) {
-                        $this->send($rows);
+                    for ($end = hrtime(true) + $step[3] * 1e9; hrtime(true) < $end;) {
+                        $this->send($block);
                     }
                     break;
                 case 'sleep':

@@ -135,10 +135,10 @@ final class ApiTransportTimingTest extends TestCase
         self::assertLessThan(3.0, $elapsed);
     }
 
-    /** The rows come without a pause: there is always something to read, and the limit has to hold anyway. */
+    /** The reply comes without a pause: there is always something to read, and the limit has to hold anyway. */
     public function testResponseTimeoutEndsAReplyThatNeverPauses(): void
     {
-        $router = FakeRouter::script(['recv', 1], ['flood', 1, 2.5], ['send', [[1, ['!done']]]]);
+        $router = FakeRouter::script(['recv', 1], ['flood', 1, '!empty', 2.5], ['send', [[1, ['!done']]]]);
         $transport = self::connect($router, new ApiOptions(responseTimeout: 0.5));
 
         try {
