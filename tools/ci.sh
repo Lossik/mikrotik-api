@@ -120,7 +120,7 @@ $config = json_decode((string) file_get_contents("composer.json"), true, 512, JS
 $config["repositories"] = [[
     "type" => "path",
     "url" => $argv[1],
-    "options" => ["symlink" => false, "versions" => ["lossik/device-communication" => "3.0.0"]],
+    "options" => ["symlink" => false, "versions" => ["lossik/device-communication" => "3.1.0"]],
 ]];
 $json = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 file_put_contents("composer.dev.json", $json . "\n");

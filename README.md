@@ -54,7 +54,7 @@ hand, 6.43 accepted the MD5 answer too); 5.26 and 6.33 by hand. From 6.45.9
 composer require lossik/mikrotik-api
 ```
 
-It needs PHP `^8.2`, `ext-openssl`, `ext-iconv` and `lossik/device-communication` `^3.0` (see `composer.json`).
+It needs PHP `^8.2`, `ext-openssl`, `ext-iconv` and `lossik/device-communication` `^3.1` (see `composer.json`).
 
 ## Quick start
 
@@ -206,7 +206,7 @@ CommunicationException                     (interface)
 |    '- ProtocolException
 |- AuthenticationException                 wrong user name or password; from connect() only
 '- TrapException                           the router refused the command; the connection stays open
-\UnsupportedOperationException             not a CommunicationException (\LogicException); not thrown by ApiTransport
+UnsupportedOperationException             not a CommunicationException (\LogicException); a refused query key
 ```
 
 | exception | when | after it |
@@ -218,6 +218,7 @@ CommunicationException                     (interface)
 | `AuthenticationException` | wrong credentials (also at the pre-6.43 login); no transport is returned | - |
 | `TrapException` | `!trap`: `->getMessage()` is the message of the first trap, `->category` its `category` (`?int`), `->traps()` all traps of the response with their attributes | **open** |
 | `\InvalidArgumentException` | a word of the command cannot be converted to `charset`; nothing was sent | open |
+| `UnsupportedOperationException` | a query key that is empty, contains `=` or starts with `-`, `<`, `>`, `#` or `?` (it would read as another query word); nothing was sent | open |
 
 After any `ConnectionException` (or subclass) every further call throws `ConnectionException` without I/O; create a
 new transport. `$transport->isOpen()` tells whether it is still usable. An unknown command makes RouterOS send two

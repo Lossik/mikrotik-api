@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
+- Requires `lossik/device-communication` `^3.1`. A query key that is empty, contains `=` or starts with `-`, `<`, `>`,
+  `#` or `?` throws `UnsupportedOperationException` before anything is sent; until now `Query::has('name=x')` was sent
+  as `where('name', 'x')`. The class `Protocol\QueryCompiler` is gone, `QueryWords` of that package replaces it.
 - A command issued from a `listen` callback works; until now it failed with `ProtocolException` as soon as a row of the
   `listen` arrived meanwhile. The rows wait and reach the callback after it returns.
 - When the connection ends inside a `listen` callback, `listen` throws what ended it (`TimeoutException`,

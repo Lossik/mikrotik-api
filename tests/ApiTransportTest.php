@@ -12,6 +12,7 @@ use Lossik\DeviceCommunication\ProtocolException;
 use Lossik\DeviceCommunication\Query;
 use Lossik\DeviceCommunication\TimeoutException;
 use Lossik\DeviceCommunication\TrapException;
+use Lossik\DeviceCommunication\UnsupportedOperationException;
 use Lossik\Mikrotik\Api\ApiOptions;
 use Lossik\Mikrotik\Api\ApiTransport;
 use Lossik\Mikrotik\Api\Tests\Support\FakeRouter;
@@ -377,6 +378,23 @@ final class ApiTransportTest extends TestCase
         $transport->close();
 
         self::assertSame(['/interface/print', ...$expectedWords], self::withoutTag($router->received()[1]));
+    }
+
+    public function testRefusedQueryKeySendsNothingAndKeepsTheTransportOpen(): void
+    {
+        $router = FakeRouter::start('echo');
+        $transport = self::connect($router);
+
+        try {
+            $transport->execute(new Command('/interface', 'print', [], Query::has('name=x')));
+            self::fail('UnsupportedOperationException expected');
+        } catch (UnsupportedOperationException) {
+        }
+        self::assertTrue($transport->isOpen());
+        $transport->execute(new Command('/interface', 'print'));
+        $transport->close();
+
+        self::assertSame(['/interface/print'], self::withoutTag($router->received()[1]));
     }
 
     /**

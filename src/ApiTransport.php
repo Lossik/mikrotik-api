@@ -10,12 +10,13 @@ use Lossik\DeviceCommunication\CommunicationException;
 use Lossik\DeviceCommunication\ConnectionException;
 use Lossik\DeviceCommunication\FatalException;
 use Lossik\DeviceCommunication\ProtocolException;
+use Lossik\DeviceCommunication\QueryWords;
 use Lossik\DeviceCommunication\Result;
 use Lossik\DeviceCommunication\StreamingTransport;
 use Lossik\DeviceCommunication\TimeoutException;
 use Lossik\DeviceCommunication\TrapException;
+use Lossik\DeviceCommunication\UnsupportedOperationException;
 use Lossik\Mikrotik\Api\Protocol\Exchange;
-use Lossik\Mikrotik\Api\Protocol\QueryCompiler;
 use Lossik\Mikrotik\Api\Protocol\Reply;
 use Lossik\Mikrotik\Api\Protocol\SentenceReader;
 use Lossik\Mikrotik\Api\Protocol\WordCodec;
@@ -180,6 +181,7 @@ final class ApiTransport implements StreamingTransport
      * @throws ConnectionException the transport is closed, or got closed by this call (EOF, time limit, `!fatal`,
      *                             protocol error)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     * @throws UnsupportedOperationException a query key that would read as another query word (nothing was sent)
      */
     public function execute(Command $command): Result
     {
@@ -206,6 +208,7 @@ final class ApiTransport implements StreamingTransport
      * @throws ConnectionException the transport is closed, or got closed by this call (EOF, `!fatal`, protocol
      *                             error)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     * @throws UnsupportedOperationException a query key that would read as another query word (nothing was sent)
      */
     public function stream(Command $command, callable $onRow, ?float $idleTimeout = null): void
     {
@@ -219,6 +222,7 @@ final class ApiTransport implements StreamingTransport
      *
      * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     * @throws UnsupportedOperationException a query key that would read as another query word (nothing was sent)
      */
     public function start(Command $command): RunningCommand
     {
@@ -234,6 +238,7 @@ final class ApiTransport implements StreamingTransport
      *                                outside of reading; null = no limit
      * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     * @throws UnsupportedOperationException a query key that would read as another query word (nothing was sent)
      */
     public function startStream(Command $command, callable $onRow, ?float $idleTimeout = null): RunningCommand
     {
@@ -678,7 +683,7 @@ final class ApiTransport implements StreamingTransport
             $words[] = '=.proplist=' . implode(',', $command->proplist);
         }
         if ($command->query !== null) {
-            array_push($words, ...QueryCompiler::compile($command->query));
+            array_push($words, ...QueryWords::compile($command->query));
         }
 
         return $words;
