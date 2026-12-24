@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `TlsOptions::verified()` with only one of `cafile` / `capath` also trusted the authorities of the other one from
+  `php.ini`: `cafile` those in `openssl.capath`, `capath` those in `openssl.cafile`. A certificate from any of them was
+  accepted. Now only the given authorities are trusted. If you relied on it, give both; `capath` given alone has to
+  hold a certificate under a hashed name (`openssl rehash`) in a directory PHP can list (`open_basedir`), otherwise
+  `connect()` throws `ConnectionException`. Without `cafile` and `capath` nothing changes.
+
 ## [3.1.0] - 2026-12-24
 
 ### Added

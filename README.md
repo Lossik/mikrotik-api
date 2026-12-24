@@ -141,9 +141,14 @@ Set `tls` to use the `api-ssl` service (port 8729 unless `port` says otherwise):
 
 | factory | what it checks |
 |---|---|
-| `TlsOptions::verified(?string $cafile = null, ?string $capath = null, ?string $peerName = null)` | the certificate chain (the system CA store, or the given CA file or directory) and that the certificate carries the host name; `peerName` = the name it must carry, default the host passed to `connect()` |
+| `TlsOptions::verified(?string $cafile = null, ?string $capath = null, ?string $peerName = null)` | the certificate chain (what PHP uses - `openssl.cafile` / `openssl.capath` of `php.ini`, otherwise the system CA store - or **only** the given CA file or directory) and that the certificate carries the host name; `peerName` = the name it must carry, default the host passed to `connect()` |
 | `TlsOptions::fingerprint(string $sha256)` | only the certificate with this SHA-256 fingerprint (64 hex digits) is accepted; chain and host name are not checked. For the self-signed certificate of a router; `/certificate print` shows its `fingerprint` (also on 6.x) |
 | `TlsOptions::unverified()` | **nothing** - see below |
+
+With `cafile` or `capath` nothing else is trusted: not the authorities of `openssl.cafile` / `openssl.capath` in
+`php.ini`, not the system CA store. `capath` holds the certificates under their hashed names (`openssl rehash`);
+given without `cafile`, PHP has to be able to list the directory (mind `open_basedir`), and a directory without such a
+certificate is a `ConnectionException`.
 
 <!-- run: tls-verified -->
 ```php

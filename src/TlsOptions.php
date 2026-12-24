@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Lossik\Mikrotik\Api;
 
+use Lossik\DeviceCommunication\ConnectionException;
+
 /**
  * How ApiTransport secures the connection with TLS (the api-ssl service of RouterOS, port 8729).
  *
@@ -19,31 +21,31 @@ final readonly class TlsOptions
     /**
      * @param array<string, mixed> $ssl
      */
-    private function __construct(private array $ssl, private bool $peerNameFromHost)
-    {
+    private function __construct(
+        private array $ssl,
+        private bool $peerNameFromHost,
+        private ?string $cafile = null,
+        private ?string $capath = null,
+    ) {
     }
 
     /**
-     * The certificate chain and the host name are verified (the default way to use TLS).
+     * The certificate chain and the host name are verified (the default way to use TLS). With $cafile or $capath only
+     * the certificates in them are trusted, not those of openssl.cafile / openssl.capath of php.ini or of the system.
      *
-     * @param string|null $cafile a PEM file of trusted certificates; null (with $capath null) = the system CA store
+     * @param string|null $cafile a PEM file of trusted certificates; null (with $capath null) = what PHP uses
+     *                            (openssl.cafile / openssl.capath of php.ini, otherwise the system CA store)
      * @param string|null $capath a directory of trusted certificates (hashed names, see `openssl rehash`)
      * @param string|null $peerName the name the certificate must carry; null = the host passed to connect()
      */
     public static function verified(?string $cafile = null, ?string $capath = null, ?string $peerName = null): self
     {
         $ssl = ['verify_peer' => true, 'verify_peer_name' => true];
-        if ($cafile !== null) {
-            $ssl['cafile'] = $cafile;
-        }
-        if ($capath !== null) {
-            $ssl['capath'] = $capath;
-        }
         if ($peerName !== null) {
             $ssl['peer_name'] = $peerName;
         }
 
-        return new self($ssl, $peerName === null);
+        return new self($ssl, $peerName === null, $cafile, $capath);
     }
 
     /**
@@ -83,9 +85,44 @@ final readonly class TlsOptions
      *
      * @internal used by ApiTransport
      * @return array<string, mixed>
+     * @throws ConnectionException only $capath is given and it holds no certificate
      */
     public function contextOptions(string $host): array
     {
-        return $this->peerNameFromHost ? [...$this->ssl, 'peer_name' => $host] : $this->ssl;
+        $ssl = $this->peerNameFromHost ? [...$this->ssl, 'peer_name' => $host] : $this->ssl;
+        if ($this->cafile === null && $this->capath === null) {
+            return $ssl;
+        }
+        // PHP takes the one of the two that the context does not set from php.ini, so both are set, each to
+        // something the caller trusts. A file given as the directory adds nothing; OpenSSL would split a name
+        // holding PATH_SEPARATOR into directories, such a name gets the empty value, which adds nothing either
+        // (PHP then reads the file as a stream, so open_basedir applies to it)
+        $cafile = $this->cafile ?? self::firstCertificate((string) $this->capath);
+        $capath = $this->capath ?? (str_contains($cafile, PATH_SEPARATOR) ? '' : $cafile);
+
+        return [...$ssl, 'cafile' => $cafile, 'capath' => $capath];
+    }
+
+    /**
+     * A certificate of the directory (or list of directories), found by the names OpenSSL looks certificates up.
+     *
+     * @throws ConnectionException
+     */
+    private static function firstCertificate(string $capath): string
+    {
+        foreach (explode(PATH_SEPARATOR, $capath) as $directory) {
+            foreach (@is_dir($directory) ? (@scandir($directory) ?: []) : [] as $name) {
+                // a link left behind by a deleted certificate is not a file
+                $file = $directory . '/' . $name;
+                if (preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1 && @is_file($file)) {
+                    return $file;
+                }
+            }
+        }
+        throw new ConnectionException(sprintf(
+            'No certificate to trust in the CA directory "%s" (hashed names expected, see openssl rehash; PHP has '
+            . 'to be able to list the directory)',
+            $capath,
+        ));
     }
 }

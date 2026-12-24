@@ -39,14 +39,28 @@ final class TlsTest extends TestCase
         foreach (['A', 'B'] as $name) {
             self::$certificates[$name] = self::createCertificate($name);
         }
+        self::createCaDirectory('dirA', 'A');
+        // sorts before the certificate and is not one, as a link that points nowhere
+        mkdir(self::$dir . '/dirA/00000000.0');
+        self::createCaDirectory('dirB', 'B');
+        self::createCaDirectory('dirAB', 'A', 'B');
+        // a certificate under a name OpenSSL does not look up
+        self::createCaDirectory('dirNone');
+        copy(self::$dir . '/A.crt', self::$dir . '/dirNone/A.crt');
+        // names that OpenSSL would take for two directories
+        copy(self::$dir . '/A.crt', self::$dir . '/A' . PATH_SEPARATOR . 'copy');
+        copy(self::$dir . '/B.crt', self::$dir . '/B' . PATH_SEPARATOR . 'dirA');
     }
 
     public static function tearDownAfterClass(): void
     {
-        foreach ((array) glob(self::$dir . '/*') as $file) {
-            if (is_string($file)) {
-                unlink($file);
-            }
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator(self::$dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST,
+        );
+        /** @var \SplFileInfo $file */
+        foreach ($files as $file) {
+            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir(self::$dir);
     }
@@ -96,6 +110,96 @@ final class TlsTest extends TestCase
             self::assertNotInstanceOf(TimeoutException::class, $e);
         }
         self::assertSame([], $fakeRouter->received(), 'the router must not receive the login');
+    }
+
+    /**
+     * CA options of verified() as [cafile, capath], relative to the temp dir. The router has certificate A, which
+     * openssl.cafile and openssl.capath of php.ini hold.
+     *
+     * @return iterable<string, array{string|null, string|null}>
+     */
+    public static function otherAuthoritiesGiven(): iterable
+    {
+        yield 'CA file' => ['B.crt', null];
+        yield 'CA directory' => [null, 'dirB'];
+        yield 'CA file and directory' => ['B.crt', 'dirB'];
+        yield 'CA directory without a hashed certificate' => [null, 'dirNone'];
+        yield 'empty CA directory name' => [null, ''];
+        yield 'CA file named like a list of directories' => ['B' . PATH_SEPARATOR . 'dirA', null];
+    }
+
+    #[DataProvider('otherAuthoritiesGiven')]
+    public function testAuthoritiesOfPhpIniAreNotTrustedWhenACaIsGiven(?string $cafile, ?string $capath): void
+    {
+        $router = self::startRouter('ok', 'A');
+
+        $outcome = self::connectInOwnProcess($router, [$cafile, $capath], [
+            'openssl.cafile' => 'A.crt',
+            'openssl.capath' => 'dirA',
+        ]);
+
+        self::assertSame(ConnectionException::class, $outcome);
+    }
+
+    /**
+     * CA options as in otherAuthoritiesGiven() => certificate of the router, further php.ini values. Without
+     * authorities in php.ini.
+     *
+     * @return iterable<string, array{string|null, string|null, 2?: 'A'|'B', 3?: array<string, string>}>
+     */
+    public static function givenAuthorities(): iterable
+    {
+        yield 'CA directory' => [null, 'dirA'];
+        yield 'CA directory with two certificates, one of them' => [null, 'dirAB', 'A'];
+        yield 'CA directory with two certificates, the other one' => [null, 'dirAB', 'B'];
+        yield 'list of CA directories' => [null, 'dirNone' . PATH_SEPARATOR . 'dirA'];
+        yield 'CA file and directory, certificate in the file' => ['A.crt', 'dirB'];
+        yield 'CA file and directory, certificate in the directory' => ['B.crt', 'dirA'];
+        yield 'CA file named like a list of directories' => ['A' . PATH_SEPARATOR . 'copy', null];
+        // OpenSSL reads the file itself; a PHP stream would be refused
+        yield 'CA file outside open_basedir' => ['A.crt', null, 'A', ['open_basedir' => dirname(__DIR__)]];
+    }
+
+    /**
+     * @param array<string, string> $ini
+     */
+    #[DataProvider('givenAuthorities')]
+    public function testGivenAuthorityIsTrusted(
+        ?string $cafile,
+        ?string $capath,
+        string $certificate = 'A',
+        array $ini = [],
+    ): void {
+        $router = self::startRouter('ok', $certificate);
+
+        $outcome = self::connectInOwnProcess($router, [$cafile, $capath], $ini + [
+            'openssl.cafile' => '',
+            'openssl.capath' => '',
+        ]);
+
+        self::assertSame('connected', $outcome);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}> openssl.cafile, openssl.capath
+     */
+    public static function authoritiesOfPhpIni(): iterable
+    {
+        yield 'openssl.cafile' => ['A.crt', ''];
+        yield 'openssl.capath' => ['', 'dirA'];
+    }
+
+    #[DataProvider('authoritiesOfPhpIni')]
+    public function testAuthoritiesOfPhpIniAreTrustedWithoutACaGiven(string $cafile, string $capath): void
+    {
+        $router = self::startRouter('ok', 'A');
+
+        $outcome = self::connectInOwnProcess($router, [null, null], [
+            'openssl.cafile' => $cafile,
+            'openssl.capath' => $capath,
+        ]);
+
+        self::assertSame('connected', $outcome);
     }
 
     /**
@@ -207,6 +311,50 @@ final class TlsTest extends TestCase
     }
 
     /**
+     * ApiTransport::connect() in a PHP process with its own php.ini values (openssl.* cannot be changed at runtime),
+     * started in the temp dir.
+     *
+     * @param array{string|null, string|null} $authorities cafile and capath of verified()
+     * @param array<string, string> $ini
+     * @return string 'connected' or the class of the exception
+     */
+    private static function connectInOwnProcess(FakeRouter $router, array $authorities, array $ini): string
+    {
+        $command = [PHP_BINARY];
+        foreach ($ini as $name => $value) {
+            array_push($command, '-d', "$name=$value");
+        }
+        array_push(
+            $command,
+            __DIR__ . '/Support/connect-tls.php',
+            (string) $router->port(),
+            json_encode($authorities, JSON_THROW_ON_ERROR),
+        );
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, self::$dir);
+        self::assertIsResource($process);
+        $output = (string) stream_get_contents($pipes[1]);
+        $errors = (string) stream_get_contents($pipes[2]);
+        proc_close($process);
+        self::assertSame('', $errors);
+
+        return $output;
+    }
+
+    private static function createCaDirectory(string $directory, string ...$names): void
+    {
+        mkdir(self::$dir . "/$directory");
+        $hashes = [];
+        foreach ($names as $name) {
+            $pem = (string) file_get_contents(self::$certificates[$name]['certificate']);
+            $hash = openssl_x509_parse($pem)['hash'] ?? null;
+            self::assertIsString($hash);
+            self::assertNotContains($hash, $hashes, 'the certificates must have different subjects');
+            $hashes[] = $hash;
+            file_put_contents(self::$dir . "/$directory/$hash.0", $pem);
+        }
+    }
+
+    /**
      * A self-signed certificate for 127.0.0.1 (EC P-256), written as a PEM with the key (for the router) and as a PEM
      * of the certificate alone (a CA file for the client).
      *
@@ -219,7 +367,9 @@ final class TlsTest extends TestCase
             throw new \RuntimeException('openssl_pkey_new failed: ' . openssl_error_string());
         }
         $csrKey = $key; // passed by reference
-        $csr = openssl_csr_new(['commonName' => '127.0.0.1'], $csrKey, ['digest_alg' => 'sha256']);
+        // the organization tells the certificates apart where they are looked up by their subject
+        $subject = ['commonName' => '127.0.0.1', 'organizationName' => "fake router $name"];
+        $csr = openssl_csr_new($subject, $csrKey, ['digest_alg' => 'sha256']);
         if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             throw new \RuntimeException('openssl_csr_new failed: ' . openssl_error_string());
         }
