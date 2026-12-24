@@ -14,8 +14,8 @@ use PHPUnit\Framework\Attributes\Large;
  * Client and Menu over ApiTransport against a real RouterOS: update and delete of several items (plan L4), the
  * answers behind U5 (L10) and the menus the first consumer uses (L14).
  *
- * After the cycle of /ipv6/dhcp-server/binding RouterOS keeps its DHCP menus blocked for a while (see
- * LiveTestCase::TAGGED_DHCP_MENUS): no test after it may read them.
+ * After the cycle of /ipv6/dhcp-server/binding RouterOS may block its DHCP menus for a while (see
+ * LiveTestCase::TAGGED_DHCP_MENUS): no test after it may depend on them.
  */
 #[Group('live')]
 #[Large]
@@ -25,7 +25,7 @@ final class MenuLiveTest extends LiveTestCase
 
     private const LIST = 'lossik-live-menu';
 
-    /** Declared (so run) before the IPv6 binding cycle, which blocks the DHCP menus for a while. */
+    /** Declared (so run) before the IPv6 binding cycle, which may block the DHCP menus. */
     public function testDhcpServerCanBePrinted(): void
     {
         // the CHR has no DHCP server and the live tests add none

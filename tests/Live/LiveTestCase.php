@@ -46,10 +46,12 @@ abstract class LiveTestCase extends TestCase
     ];
 
     /**
-     * Cleaned only after a test that called usesDhcpMenus(). After the cycle of an IPv6 binding RouterOS blocks its
-     * DHCP menus for a while, for every client, while the other menus answer: about 20 s on 7.12.2, more than
-     * 10 s twice and once over 4 minutes on 6.49.18 (28 tests in a row failed in the clean-up, all with their
-     * assertions passed). Reading them after every test turned tests red that have nothing to do with DHCP.
+     * After the cycle of an IPv6 binding RouterOS may block its DHCP menus, for every client, while the other menus
+     * answer: about 20 s on 7.12.2, from 10 s to over 4 minutes on 6.49.18. A blocked 6.49.x does not even reboot.
+     *
+     * Read after every test all the same: with KVM, 6.49.18, 6.49.20 and 6.49.23 rebooted at the end in 9 runs of 9
+     * that did so, and in none of 9 in which only the tests that use these menus read them. Without KVM a router got
+     * blocked now and then anyway: that fails only a test that uses the menus, the others left nothing there.
      */
     private const TAGGED_DHCP_MENUS = [
         '/ip/dhcp-server/lease',
@@ -104,7 +106,7 @@ abstract class LiveTestCase extends TestCase
     }
 
     /**
-     * Called by a test that creates items in the DHCP menus: the clean-up reads them too.
+     * Called by a test that creates items in the DHCP menus: its clean-up has to succeed there too.
      */
     protected function usesDhcpMenus(): void
     {
@@ -121,9 +123,24 @@ abstract class LiveTestCase extends TestCase
 
     private function removeTaggedItems(): void
     {
+        $this->removeTaggedItemsOf(self::TAGGED_MENUS);
+        try {
+            $this->removeTaggedItemsOf(self::TAGGED_DHCP_MENUS);
+        } catch (\RuntimeException $e) {
+            if ($this->usesDhcpMenus) {
+                throw $e;
+            }
+            fwrite(STDERR, sprintf("\nclean-up after %s: %s\n", $this->name(), $e->getMessage()));
+        }
+    }
+
+    /**
+     * @param list<string> $menus
+     */
+    private function removeTaggedItemsOf(array $menus): void
+    {
         $raw = RawApi::connect($this->env);
         try {
-            $menus = [...self::TAGGED_MENUS, ...($this->usesDhcpMenus ? self::TAGGED_DHCP_MENUS : [])];
             foreach ($menus as $menu) {
                 foreach ($raw->rows($menu . '/print', ['?comment=' . self::TAG, '=.proplist=.id']) as $row) {
                     $raw->rows($menu . '/remove', ['=.id=' . $row['.id']]);

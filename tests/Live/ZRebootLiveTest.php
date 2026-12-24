@@ -78,8 +78,28 @@ final class ZRebootLiveTest extends LiveTestCase
         self::assertFalse($transport->isOpen());
         self::assertTrue(
             $this->loginFailsWithin(self::GONE_WITHIN),
-            sprintf('A fresh login kept succeeding for %.0f s: the router did not reboot', self::GONE_WITHIN),
+            sprintf(
+                'A fresh login kept succeeding for %.0f s: the router did not reboot (its DHCP menus: %s)',
+                self::GONE_WITHIN,
+                $this->dhcpMenus(),
+            ),
         );
+    }
+
+    /**
+     * RouterOS 6.49.x that blocked its DHCP menus does not reboot (see LiveTestCase::TAGGED_DHCP_MENUS).
+     */
+    private function dhcpMenus(): string
+    {
+        try {
+            $raw = RawApi::connect($this->env, self::LOGIN_TIMEOUT);
+            $raw->call('/ip/dhcp-server/lease/print', [], self::LOGIN_TIMEOUT);
+            $raw->close();
+
+            return 'answer';
+        } catch (\RuntimeException $e) {
+            return $e->getMessage();
+        }
     }
 
     /**
