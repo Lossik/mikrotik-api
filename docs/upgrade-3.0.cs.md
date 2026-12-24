@@ -9,8 +9,8 @@ v jejich `README.md`.
 
 ## 1. Předpoklady
 
-- **PHP** `^8.2`; podporované jsou jen opravené verze **8.2.35+, 8.3.36+, 8.4.27+ a 8.5.12+** (CVE-2026-109618
-  a CVE-2026-109619, „PHP2Shell“). Composer opravené a neopravené sestavení nerozliší, minima hlídá jen CI těchto
+- **PHP** `^8.2`; podporované jsou jen opravené verze **8.2.36+, 8.3.37+, 8.4.28+ a 8.5.13+** (bezpečnostní
+  vydání z 19. 11. 2026, mj. CVE-2026-115560; „PHP2Shell“ opravilo už předchozí). Composer opravené a neopravené sestavení nerozliší, minima hlídá jen CI těchto
   balíků.
 - **Balíky**: oba stojí na `lossik/device-communication` `^3.0`. `lossik/mikrotik-ssh` 3.0 potřebuje
   **phpseclib 3** (`^3.0.57`, oprava CVE-2026-84308) místo phpseclib 2. Composer drží v projektu jedinou verzi
@@ -157,7 +157,7 @@ Navíc u SSH:
   není (`tests/` se nebalí), vezměte ho z repozitáře. Na váš kód tak pustíte stejné scénáře, na kterých 2.x selhávala
   (bod 3).
 - **Proti skutečnému routeru**: `tools/chr` (MIT, v obou repozitářích totožné) nabootuje MikroTik CHR v QEMU uvnitř
-  jednoho kontejneru `php:8.2.35-cli`, jediný předpoklad je Docker (`tools/chr/README.md`; v balíku z Composeru
+  jednoho kontejneru `php:8.2.36-cli`, jediný předpoklad je Docker (`tools/chr/README.md`; v balíku z Composeru
   také není, je jen v repozitáři). Vhodné na porovnání:
   stejný scénář přes 2.x a 3.0 proti témuž CHR a porovnat řádky — hlavně u dat s `=`, novými řádky a češtinou (B1,
   B2, B8).

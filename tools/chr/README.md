@@ -1,6 +1,6 @@
 # tools/chr — MikroTik CHR for live tests
 
-Boots a MikroTik Cloud Hosted Router (CHR, RouterOS 6.34 … 7.x) in QEMU **inside the same `php:8.2.35-cli` container**
+Boots a MikroTik Cloud Hosted Router (CHR, RouterOS 6.34 … 7.x) in QEMU **inside the same `php:8.2.36-cli` container**
 that runs the PHP side, provisions it over the RouterOS API and runs a smoke test and the live test suite
 (`phpunit --group live`) against it. The same command works locally, in GitLab CI and in GitHub Actions: QEMU forwards
 the router ports to the container loopback, so no Docker ports are published and nothing runs on the host.
@@ -61,20 +61,20 @@ Docker is the only requirement. From the repository root:
 PowerShell:
 
 ```powershell
-docker run --rm -v "${PWD}:/app" -v "$HOME/.cache/lossik-chr:/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.35-cli bash tools/chr/run-live.sh
+docker run --rm -v "${PWD}:/app" -v "$HOME/.cache/lossik-chr:/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.36-cli bash tools/chr/run-live.sh
 ```
 
 Git Bash on Windows (`MSYS_NO_PATHCONV=1` stops MSYS from rewriting the `-v`/`-w` paths; `pwd -W` gives a Windows path):
 
 ```bash
 mkdir -p ~/.cache/lossik-chr
-MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v "$(cd ~/.cache/lossik-chr && pwd -W):/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.35-cli bash tools/chr/run-live.sh
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v "$(cd ~/.cache/lossik-chr && pwd -W):/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.36-cli bash tools/chr/run-live.sh
 ```
 
 Linux / macOS:
 
 ```bash
-docker run --rm -v "$PWD:/app" -v "$HOME/.cache/lossik-chr:/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.35-cli bash tools/chr/run-live.sh
+docker run --rm -v "$PWD:/app" -v "$HOME/.cache/lossik-chr:/cache" -e CHR_CACHE=/cache -e CHR_VERSION=7.24.5 -w /app php:8.2.36-cli bash tools/chr/run-live.sh
 ```
 
 Another version: `-e CHR_VERSION=6.49.18`; `CHR_VERSION` is required, `run-live.sh` fails without it. The checks of the harness alone: `bash tools/chr/tests/run.sh` (no QEMU).
@@ -101,7 +101,7 @@ longest), the first SSH login can take up to about 40 s more.
 `MIKROTIK_LIVE_HOST`, `MIKROTIK_LIVE_PORT_API`, `MIKROTIK_LIVE_PORT_TLS`, `MIKROTIK_LIVE_PORT_SSH`, `MIKROTIK_LIVE_USER`,
 `MIKROTIK_LIVE_PASS`.
 
-Only patched PHP releases are supported: `run-live.sh` fails on PHP below 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12 and on
+Only patched PHP releases are supported: `run-live.sh` fails on PHP below 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13 and on
 any PHP outside 8.2–8.5.
 
 ## CI
@@ -109,7 +109,7 @@ any PHP outside 8.2–8.5.
 - **GitLab CI**: the per-push smoke remains **7.24.5** and **6.49.18**. The old weekly jobs have been removed;
   there is one source of the full matrix, versions.txt, on GitHub.
 - **GitHub CI** (ci.yml): every push to master, 3.x or feature/**, and every PR, runs every distinct version in
-  versions.txt with fail-fast disabled, PHP 8.2.35 and KVM. CI does not restore image/NPK caches; each run checks
+  versions.txt with fail-fast disabled, PHP 8.2.36 and KVM. CI does not restore image/NPK caches; each run checks
   availability at MikroTik, so a removed download cannot be hidden by an old cached copy. The row controls text/json and image/upgrade exactly as
   for a manual run. A push to routeros-tested does not trigger CI.
 

@@ -18,7 +18,7 @@ jobs:
       - name: Data writer and notification tests
         run: node tools/chr/tests/github-test.cjs
       - id: matrix
-        run: echo "matrix=$(docker run --rm -v "$PWD:/app" -w /app php:8.2.35-cli php tools/chr/tested.php matrix)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(docker run --rm -v "$PWD:/app" -w /app php:8.2.36-cli php tools/chr/tested.php matrix)" >> "$GITHUB_OUTPUT"
 
   unit:
     runs-on: ubuntu-latest
@@ -27,10 +27,10 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          - php:8.2.35-cli
-          - php:8.3.36-cli
-          - php:8.4.27-cli
-          - php:8.5.12-cli
+          - php:8.2.36-cli
+          - php:8.3.37-cli
+          - php:8.4.28-cli
+          - php:8.5.13-cli
     steps:
       - uses: actions/checkout@v4
 
@@ -70,10 +70,10 @@ jobs:
         run: |
           mkdir -p .cache/chr
           KVM=(--device /dev/kvm)
-          docker run --rm -v "$PWD:/app" -w /app php:8.2.35-cli bash tools/chr/tests/run.sh
+          docker run --rm -v "$PWD:/app" -w /app php:8.2.36-cli bash tools/chr/tests/run.sh
           set +e
           docker run --rm -v "$PWD:/app" -v "$PWD/.cache/chr:/cache" -e CHR_CACHE=/cache -e CHR_VERSION -e DC_REF -e DC_URL \
-            -w /app "${KVM[@]}" php:8.2.35-cli bash tools/chr/run-live.sh
+            -w /app "${KVM[@]}" php:8.2.36-cli bash tools/chr/run-live.sh
           rc=$?
           if [ "$rc" = 78 ]; then
             echo "unavailable=true" >> "$GITHUB_OUTPUT"

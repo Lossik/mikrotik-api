@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+
+- **Supported are only PHP releases patched in November 2026: 8.2.36+, 8.3.37+, 8.4.28+ and 8.5.13+** (among others
+  CVE-2026-115560). `composer.json` still says `^8.2`; the CI of this project enforces the minima.
+
 ### Fixed
 
 - `listen` (`ApiTransport::stream()`) with an `idleTimeout` ended with a false `TimeoutException` when its callbacks took

@@ -74,7 +74,7 @@ jobs:
           mkdir -p .cache/chr
           docker run --rm --device /dev/kvm -v "$PWD:/app" -v "$PWD/.cache/chr:/cache" \
             -e CHR_CACHE=/cache -e CHR_VERSION -e CHR_CHANNELS -e CHR_RUN_URL \
-            -w /app php:8.2.35-cli bash tools/chr/latest-run.sh 2>&1 | tee .routeros-live.log
+            -w /app php:8.2.36-cli bash tools/chr/latest-run.sh 2>&1 | tee .routeros-live.log
       - name: Report failed suite
         if: failure() && steps.live.outcome == 'failure'
         uses: actions/github-script@v7

@@ -26,7 +26,7 @@ async function discover({github, context, core}) {
   const parent = await branchSha(github, context);
   fs.writeFileSync('.routeros-tested.jsonl', parent ? await readFile(github, context, 'tested.jsonl') : '');
   const discovery = JSON.parse(cp.execFileSync('docker', ['run', '--rm', '-v', `${process.cwd()}:/app`, '-w', '/app',
-    'php:8.2.35-cli', 'php', 'tools/chr/tested.php', 'discover', 'tools/chr/versions.txt',
+    'php:8.2.36-cli', 'php', 'tools/chr/tested.php', 'discover', 'tools/chr/versions.txt',
     '.routeros-tested.jsonl', '.routeros-responses'], {encoding: 'utf8'}));
   core.setOutput('matrix', JSON.stringify({include: discovery.include}));
   core.setOutput('channel_heads', JSON.stringify(discovery.heads));

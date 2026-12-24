@@ -395,9 +395,9 @@ The upgrade guide (in Czech) is [docs/upgrade-3.0.cs.md](docs/upgrade-3.0.cs.md)
 
 ## Supported PHP
 
-Only patched PHP releases are supported: **8.2.35+, 8.3.36+, 8.4.27+ and 8.5.12+** (CVE-2026-109618 and
-CVE-2026-109619, "PHP2Shell"). `composer.json` requires `"php": "^8.2"`; only the CI of this project enforces the
-patched minima.
+Only patched PHP releases are supported: **8.2.36+, 8.3.37+, 8.4.28+ and 8.5.13+**, the security releases of
+19 November 2026 (among others CVE-2026-115560; "PHP2Shell", CVE-2026-109618 and CVE-2026-109619, was fixed one
+release earlier). `composer.json` requires `"php": "^8.2"`; only the CI of this project enforces the patched minima.
 
 ## License
 

@@ -40,7 +40,7 @@ trap on_exit EXIT
 
 step "(1) PHP version check"
 php -r '
-$minima = ["8.2" => "8.2.35", "8.3" => "8.3.36", "8.4" => "8.4.27", "8.5" => "8.5.12"];
+$minima = ["8.2" => "8.2.36", "8.3" => "8.3.37", "8.4" => "8.4.28", "8.5" => "8.5.13"];
 $branch = PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;
 if (!isset($minima[$branch])) {
     fwrite(STDERR, "ERROR: PHP " . PHP_VERSION . " is not supported (supported: 8.2 to 8.5)\n");

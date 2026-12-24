@@ -4,15 +4,15 @@ unit:
   parallel:
     matrix:
       - PHP_IMAGE:
-          - php:8.2.35-cli
-          - php:8.3.36-cli
-          - php:8.4.27-cli
-          - php:8.5.12-cli
+          - php:8.2.36-cli
+          - php:8.3.37-cli
+          - php:8.4.28-cli
+          - php:8.5.13-cli
   script:
     - bash tools/ci.sh
 
 chr:
-  image: php:8.2.35-cli
+  image: php:8.2.36-cli
   timeout: 20m
   variables:
     CHR_CACHE: $CI_PROJECT_DIR/.cache/chr
