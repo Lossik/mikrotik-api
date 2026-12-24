@@ -760,6 +760,30 @@ final class ConcurrencyTest extends TestCase
         self::assertSame(['1', '2'], $seen);
     }
 
+    /** Only the stream whose callback runs is spared: the limit of another one guards against a dead router. */
+    public function testIdleTimeoutOfAnotherStreamRunsWhileACallbackWaitsForACommand(): void
+    {
+        $router = FakeRouter::script(
+            ['recv', 2],
+            ['send', [[1, self::row('1')]]],
+            ['recv', 3],
+            ['sleep', 1.5],
+            ['send', [[3, self::DONE], [1, self::DONE], [2, self::DONE]]],
+        );
+        $transport = self::connect($router);
+
+        $waiting = $transport->startStream(self::listen(), static function () use ($transport): bool {
+            $transport->execute(self::print());
+
+            return true;
+        });
+        $other = $transport->startStream(self::listen(), static fn (): bool => true, 0.4);
+
+        $e = self::thrownBy($other->wait(...), TimeoutException::class);
+        self::assertSame('idleTimeout', $e->limit);
+        self::assertSame($e, self::thrownBy($waiting->wait(...), TimeoutException::class));
+    }
+
     /** The device goes silent after the row: the limit of startStream() ends the stream. */
     public function testIdleTimeoutOfAStartedStreamRunsOut(): void
     {

@@ -237,7 +237,8 @@ final class ApiTransport implements StreamingTransport
      *
      * @param callable(array<string, string>): bool $onRow returns false = cancel
      * @param float|null $idleTimeout the longest silence of the device on the whole connection, without the time spent
-     *                                outside of reading; null = no limit
+     *                                outside of reading and without the time of $onRow, also when that waits for a
+     *                                command of its own; null = no limit
      * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
      * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
      * @throws UnsupportedOperationException a query key that would read as another query word (nothing was sent)
