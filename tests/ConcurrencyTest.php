@@ -561,21 +561,30 @@ final class ConcurrencyTest extends TestCase
         self::thrownBy(static fn () => $transport->poll(5.0), ConnectionException::class);
     }
 
-    public function testTalkativeStreamDoesNotHideThatAnotherCommandGotStuck(): void
+    /**
+     * What the stream sends while the print gets no reply; at the end the print would succeed.
+     *
+     * @return iterable<string, array{list<Step>}>
+     */
+    public static function talkNextToAStuckCommand(): iterable
     {
-        $router = FakeRouter::script(['recv', 2], ...self::rowsEvery(0.2, command: 1, count: 25));
+        yield 'rows with pauses' => [self::rowsEvery(0.2, command: 1, count: 25)];
+        yield 'rows without a pause' => [[['flood', 1, '!re', 6.0]]];
+    }
+
+    /**
+     * @param list<Step> $talk
+     */
+    #[DataProvider('talkNextToAStuckCommand')]
+    public function testTalkativeStreamDoesNotHideThatAnotherCommandGotStuck(array $talk): void
+    {
+        $router = FakeRouter::script(['recv', 2], ...$talk, ...[['send', [[2, self::DONE], [1, self::DONE]]]]);
         $transport = self::connect($router, idleTimeout: 1.0);
 
-        $seen = 0;
-        $listen = $transport->startStream(self::listen(), static function () use (&$seen): bool {
-            $seen++;
-
-            return true;
-        });
+        $listen = $transport->startStream(self::listen(), static fn (): bool => true);
 
         $e = self::thrownBy(static fn () => $transport->execute(self::print()), TimeoutException::class);
         self::assertSame('idleTimeout', $e->limit);
-        self::assertLessThan(25, $seen, 'the limit waited for the stream to end');
         self::assertSame($e, self::thrownBy($listen->wait(...), TimeoutException::class));
     }
 
@@ -728,24 +737,32 @@ final class ConcurrencyTest extends TestCase
         self::assertSame('idleTimeout', self::thrownBy($listen->wait(...), TimeoutException::class)->limit);
     }
 
-    /** The callback of the last row runs a slow command: the device owes nothing to the finished stream. */
-    public function testIdleTimeoutOfAStreamEndsWithItsLastReply(): void
+    /** The callback cancels its stream and runs a slow command: the finished cancel has no limit any more. */
+    public function testCancelTimeoutEndsWithTheLastReplyOfTheCancelledStream(): void
     {
         $router = FakeRouter::script(
             ['recv', 1],
-            ['send', [[1, self::row('1')], [1, self::DONE]]],
-            ['recv', 2],
+            ['send', [[1, self::row('1')]]],
+            ['recv', 3],
+            ['send', [[1, self::INTERRUPTED], [2, self::DONE], [1, self::DONE]]],
             ['sleep', 1.0],
-            ['send', [[2, self::row('p')], [2, self::DONE]]],
+            ['send', [[3, self::row('p')], [3, self::DONE]]],
         );
-        $transport = self::connect($router);
+        $transport = self::connect($router, cancelTimeout: 0.5);
 
         $printed = [];
-        $transport->stream(self::listen(), static function () use (&$printed, $transport): bool {
-            $printed = self::values($transport->execute(self::print()));
+        $listen = null;
+        $listen = $transport->startStream(
+            self::listen(),
+            static function () use (&$listen, &$printed, $transport): bool {
+                self::assertInstanceOf(RunningCommand::class, $listen);
+                $listen->cancel();
+                $printed = self::values($transport->execute(self::print()));
 
-            return true;
-        }, 0.4);
+                return true;
+            },
+        );
+        $listen->wait();
 
         self::assertSame(['p'], $printed);
     }

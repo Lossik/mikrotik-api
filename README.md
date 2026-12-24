@@ -115,7 +115,7 @@ All times are seconds, all arguments of `ApiOptions` are named and optional:
 |---|---|---|
 | `port` | `null` | the API port; `null` = **8728**, or **8729** when `tls` is set (`ApiOptions::effectivePort()`) |
 | `connectTimeout` | `10.0` | time allowed for opening the connection; a failure that took that long is a `TimeoutException` with `->limit === 'connectTimeout'` (2.x: 3 s) |
-| `idleTimeout` | `60.0` | the longest silence of the router while a response is read: counted from sending the command until its first byte and from every received byte on. A slow response that keeps sending data passes. Also the write timeout |
+| `idleTimeout` | `60.0` | the longest silence of the router while a response is read: counted from sending the command until its first byte and from every received byte on (with several commands from the last reply, see below). A slow response that keeps sending data passes. Also the write timeout |
 | `responseTimeout` | `null` | the limit for a whole response, counted from sending the command; `null` = none. Not applied to streams (`listen`) |
 | `cancelTimeout` | `10.0` | how long the router has to finish a cancelled command |
 | `charset` | `'UTF-8'` | the charset of the router, see [Charset](#charset) |
@@ -390,7 +390,8 @@ end:
 
 **Only the time the library spends reading counts**, not the time your code takes (a callback, the work between
 `start()` and `wait()` or between two `poll()` calls): what the router sent meanwhile waits in the socket. A command
-issued from a callback has its own limits; the `idleTimeout` of the stream does not run meanwhile. The price is
+issued from a callback has its own limits; the `idleTimeout` of that stream does not run meanwhile, the one of every
+other stream does. The price is
 that the limits stretch by that time. A loop that spends most of its time elsewhere notices a dead router
 correspondingly later, and while callbacks cannot keep up with the rows, the limits hardly advance (measured: a limit
 of 0.7 s ran out after 3 to 10 s).
