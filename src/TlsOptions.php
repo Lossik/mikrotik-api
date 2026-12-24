@@ -112,16 +112,19 @@ final readonly class TlsOptions
     {
         foreach (explode(PATH_SEPARATOR, $capath) as $directory) {
             foreach (@is_dir($directory) ? (@scandir($directory) ?: []) : [] as $name) {
-                // a link left behind by a deleted certificate is not a file
                 $file = $directory . '/' . $name;
-                if (preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1 && @is_file($file)) {
+                if (
+                    preg_match('/^[0-9a-f]{8}\.\d+$/D', $name) === 1
+                    // not an empty or unreadable file, nor a link left behind by a deleted certificate
+                    && str_contains((string) @file_get_contents($file), 'CERTIFICATE-----')
+                ) {
                     return $file;
                 }
             }
         }
         throw new ConnectionException(sprintf(
-            'No certificate to trust in the CA directory "%s" (hashed names expected, see openssl rehash; PHP has '
-            . 'to be able to list the directory)',
+            'No certificate to trust in the CA directory "%s" (PEM files with hashed names expected, see openssl '
+            . 'rehash; PHP has to be able to list the directory and to read them, mind open_basedir)',
             $capath,
         ));
     }

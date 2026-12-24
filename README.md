@@ -147,8 +147,8 @@ Set `tls` to use the `api-ssl` service (port 8729 unless `port` says otherwise):
 
 With `cafile` or `capath` nothing else is trusted: not the authorities of `openssl.cafile` / `openssl.capath` in
 `php.ini`, not the system CA store. `capath` holds the certificates under their hashed names (`openssl rehash`);
-given without `cafile`, PHP has to be able to list the directory (mind `open_basedir`), and a directory without such a
-certificate is a `ConnectionException`.
+given without `cafile`, PHP has to be able to list the directory and to read a certificate in it (mind
+`open_basedir`, which applies to the targets of links too), otherwise `connect()` throws `ConnectionException`.
 
 <!-- run: tls-verified -->
 ```php

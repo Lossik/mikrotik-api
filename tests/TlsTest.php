@@ -40,8 +40,9 @@ final class TlsTest extends TestCase
             self::$certificates[$name] = self::createCertificate($name);
         }
         self::createCaDirectory('dirA', 'A');
-        // sorts before the certificate and is not one, as a link that points nowhere
+        // both sort before the certificate and are not one: as a link that points nowhere, and a file left empty
         mkdir(self::$dir . '/dirA/00000000.0');
+        touch(self::$dir . '/dirA/00000000.1');
         self::createCaDirectory('dirB', 'B');
         self::createCaDirectory('dirAB', 'A', 'B');
         // a certificate under a name OpenSSL does not look up
