@@ -25,6 +25,21 @@ final class TlsTest extends TestCase
 {
     private const OK_ROWS = [['.id' => '*1', 'name' => 'a'], ['.id' => '*2', 'name' => 'b']];
 
+    /** A CRL of a throwaway CA (public data); PHP cannot create one */
+    private const CRL = <<<'PEM'
+        -----BEGIN X509 CRL-----
+        MIIBZDBOMA0GCSqGSIb3DQEBCwUAMB8xHTAbBgNVBAMMFHRocm93YXdheSBDUkwg
+        aXNzdWVyFw0yNjEyMjQxNTQ1NDNaFw0zNjEyMjExNTQ1NDNaMA0GCSqGSIb3DQEB
+        CwUAA4IBAQA8AUQamlQ7zZcy0OvELs72pD9FTJAEvTGC9ezIbwTSAtR9JyooNVgt
+        lHnUSbx5akOmoh6Q7yD8eQClMQfQurmKQm3BM2gFwe76hA6Uja0ezixeiMvKLthD
+        JvkO/iml6F+PVLKkN4bndcXUj4MaTnK3SbrTD12kxV+I5aMj1sTI/e6X35hPtB6P
+        /g4BtDvaboj+3folrtAgzP+hTb6L3fq8l7Nb/RMIwbx4IFGLzQehE2pUSOiAR5GS
+        QeiHlEbNml/FopKcuaCa2n1BxD1oplpgg7yPW2ono4QLq5MGNVq6lmnmA5lz1nGA
+        saubfrR2yvQNgbJM+v64c7majWWu4q0x
+        -----END X509 CRL-----
+
+        PEM;
+
     private static string $dir;
 
     /** @var array<'A'|'B', array{pem: string, certificate: string, sha256: string}> */
@@ -59,6 +74,17 @@ final class TlsTest extends TestCase
         file_put_contents($bundle, file_get_contents(self::$dir . '/A.crt'), FILE_APPEND);
         // one directory, although OpenSSL would take its name for dirB and dirA
         self::createCaDirectory('dirB' . PATH_SEPARATOR . 'dirA', 'B');
+        // what OpenSSL loads although not every PEM block of the file is a certificate
+        self::createCaDirectory('dirCrl', 'A');
+        file_put_contents((string) (glob(self::$dir . '/dirCrl/*.0') ?: [])[0], self::CRL, FILE_APPEND);
+        self::createCaDirectory('dirKey', 'A');
+        copy(self::$dir . '/A.pem', (string) (glob(self::$dir . '/dirKey/*.0') ?: [])[0]);
+        self::createCaDirectory('dirText', 'A');
+        file_put_contents(
+            (string) (glob(self::$dir . '/dirText/*.0') ?: [])[0],
+            "See -----BEGIN CERTIFICATE----- in the manual.\n",
+            FILE_APPEND,
+        );
         // the form of "openssl x509 -trustout", which OpenSSL loads too
         self::createCaDirectory('dirTrusted', 'A');
         $trusted = (string) (glob(self::$dir . '/dirTrusted/*.0') ?: [])[0];
@@ -176,6 +202,9 @@ final class TlsTest extends TestCase
         yield 'CA directory' => [null, 'dirA'];
         yield 'CA directory with a certificate in the trusted form' => [null, 'dirTrusted'];
         yield 'CA directory with two certificates in one file' => [null, 'dirBundle'];
+        yield 'CA directory, a CRL after the certificate' => [null, 'dirCrl'];
+        yield 'CA directory, the key after the certificate' => [null, 'dirKey'];
+        yield 'CA directory, text naming a PEM block after the certificate' => [null, 'dirText'];
         yield 'CA directory with two certificates, one of them' => [null, 'dirAB', 'A'];
         yield 'CA directory with two certificates, the other one' => [null, 'dirAB', 'B'];
         yield 'list of CA directories' => [null, 'dirNone' . PATH_SEPARATOR . 'dirA'];

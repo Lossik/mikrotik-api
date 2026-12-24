@@ -136,19 +136,20 @@ final readonly class TlsOptions
     }
 
     /**
-     * Every PEM block has to be a certificate: OpenSSL loads the whole file and fails on a broken block, while
-     * openssl_x509_read() reads only the first one, and does not know the TRUSTED form, which OpenSSL loads.
+     * Holds a certificate and every certificate block of it is readable: OpenSSL loads the whole file and fails on a
+     * broken one, while openssl_x509_read() reads only the first one, and does not know the TRUSTED form. A block
+     * starts a line; blocks of other kinds (a CRL, a key, DH parameters) are loaded or passed over, not checked here.
      */
     private static function isCertificateFile(string $file): bool
     {
         $pem = str_replace('TRUSTED CERTIFICATE', 'CERTIFICATE', (string) @file_get_contents($file));
-        $blocks = array_slice(explode('-----BEGIN ', $pem), 1);
-        foreach ($blocks as $block) {
-            if (@openssl_x509_read('-----BEGIN ' . $block) === false) {
+        preg_match_all('/^-----BEGIN (?:X509 )?CERTIFICATE-----/m', $pem, $blocks, PREG_OFFSET_CAPTURE);
+        foreach ($blocks[0] as [, $offset]) {
+            if (@openssl_x509_read(substr($pem, $offset)) === false) {
                 return false;
             }
         }
 
-        return $blocks !== [];
+        return $blocks[0] !== [];
     }
 }
