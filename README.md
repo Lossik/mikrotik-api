@@ -8,8 +8,9 @@ This README describes 3.x, a rewrite with a new namespace (`Lossik\Mikrotik\Api\
 `lossik/device-communication` 3.x. The `2.x` branch holds the previous line; the changes against it are in the
 [changelog](CHANGELOG.md).
 
-A REST transport is planned as a separate package on top of `lossik/device-communication`; it is not part of this
-package.
+For the REST API of RouterOS (7.1 and newer) there is a separate package,
+[`lossik/mikrotik-rest`](https://github.com/Lossik/mikrotik-rest): another `Transport` on top of
+`lossik/device-communication`.
 
 ## Requirements
 
