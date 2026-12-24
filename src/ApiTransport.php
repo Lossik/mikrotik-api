@@ -29,6 +29,10 @@ use Lossik\Mikrotik\Api\Protocol\WordCodec;
  * as TrapException only after `!done`, so the connection stays usable. Any ConnectionException (EOF, a time limit,
  * `!fatal`, a protocol error) closes the transport; every further call then throws ConnectionException without I/O.
  * stream() delivers the rows of a long-running command (`listen`) as they arrive and cancels it with `/cancel`.
+ * start() and startStream() are execute() and stream() without the waiting: any number of commands runs on the
+ * connection at once. The connection is read only inside wait(), poll(), execute() and stream(); each of them serves
+ * every running command, so callbacks are called from there. A callback may run further commands on this transport.
+ * When the connection ends, all commands that are not finished end with the same exception.
  * Both logins are supported: the post-6.43 one, and the legacy MD5 challenge login of older RouterOS (by the
  * documented scheme; the live suite runs it on RouterOS 6.34 and 6.42.12).
  */
@@ -190,10 +194,12 @@ final class ApiTransport implements StreamingTransport
      * are read until both the command and `/cancel` are done (in any order, within cancelTimeout). The transport is
      * then usable again; an exception of $onRow is rethrown after that. The `!trap` of the command that reports
      * the cancel (`interrupted`) and a `!trap` of `/cancel` itself (the command had already finished) are not
-     * errors. No other command may run on this transport while it streams (there is no keepalive either).
+     * errors. $onRow may run other commands on this transport; the rows that arrive meanwhile reach it after it
+     * returns, in order. There is no keepalive.
      *
      * @param callable(array<string, string>): bool $onRow returns false = cancel
-     * @param float|null $idleTimeout the longest silence of the device while streaming; null = no limit
+     * @param float|null $idleTimeout the longest silence of the device while streaming, without the time spent in
+     *                                callbacks; null = no limit
      * @throws TrapException the device refused the command (the transport stays open)
      * @throws TimeoutException idleTimeout ran out while streaming ('idleTimeout'), or the device did not finish
      *                          the cancelled command within cancelTimeout ('cancelTimeout'); the transport is closed
@@ -204,6 +210,59 @@ final class ApiTransport implements StreamingTransport
     public function stream(Command $command, callable $onRow, ?float $idleTimeout = null): void
     {
         $this->waitFor($this->begin(self::words($command), $onRow(...), $idleTimeout));
+    }
+
+    /**
+     * Sends the command and returns without waiting: execute() is start() and wait(). Only for commands that end by
+     * themselves; `listen` belongs to startStream() (here its rows would pile up in memory and its silence would run
+     * out of ApiOptions::$idleTimeout).
+     *
+     * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
+     * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     */
+    public function start(Command $command): RunningCommand
+    {
+        return $this->handle($this->begin(self::words($command)));
+    }
+
+    /**
+     * Sends a long-running command and returns without waiting: stream() is startStream() and wait(). $onRow gets the
+     * rows while the connection is being read (see poll()).
+     *
+     * @param callable(array<string, string>): bool $onRow returns false = cancel
+     * @param float|null $idleTimeout the longest silence of the device on the whole connection, without the time spent
+     *                                outside of reading; null = no limit
+     * @throws ConnectionException the transport is closed, or writing failed (then it is closed)
+     * @throws \InvalidArgumentException a word cannot be converted to the configured charset (nothing was sent)
+     */
+    public function startStream(Command $command, callable $onRow, ?float $idleTimeout = null): RunningCommand
+    {
+        return $this->handle($this->begin(self::words($command), $onRow(...), $idleTimeout));
+    }
+
+    /**
+     * Serves the running commands: returns after one reply was handled (with its callback), or after $timeout seconds
+     * without one. The outcome of the commands is not thrown here, see RunningCommand::wait().
+     *
+     * @phpstan-impure
+     * @return bool false = no command was running when poll() was called, nothing was read
+     * @throws ConnectionException the transport is closed, or the connection ended (EOF, a time limit, `!fatal`,
+     *                             protocol error)
+     */
+    public function poll(float $timeout): bool
+    {
+        if ($this->stream === null) {
+            throw new ConnectionException('The transport is closed');
+        }
+        if ($this->running === []) {
+            return false;
+        }
+        $until = SentenceReader::now() + $timeout;
+        do {
+            $handled = $this->pump($until);
+        } while (!$handled && SentenceReader::now() < $until);
+
+        return true;
     }
 
     public function close(): void
@@ -252,6 +311,11 @@ final class ApiTransport implements StreamingTransport
         } catch (TrapException $e) {
             throw new AuthenticationException($e->getMessage(), 0, $e);
         }
+    }
+
+    private function handle(Exchange $exchange): RunningCommand
+    {
+        return new RunningCommand($exchange, $this->waitFor(...), $this->cancel(...));
     }
 
     /**
@@ -329,9 +393,13 @@ final class ApiTransport implements StreamingTransport
      *
      * @throws TrapException
      * @throws ConnectionException
+     * @throws \LogicException the callback of the command is running: it could never finish
      */
     private function waitFor(Exchange $exchange): Result
     {
+        if ($exchange->inCallback) {
+            throw new \LogicException('A command cannot be waited for while its callback is running');
+        }
         while (!$exchange->isFinished()) {
             $this->pump(INF);
         }
@@ -549,7 +617,7 @@ final class ApiTransport implements StreamingTransport
             $idleDeadline = $silentSince + ($idleTimeout ?? INF);
             if ($now >= $idleDeadline) {
                 throw new TimeoutException(
-                    sprintf('No data from the device for %.1f s (idleTimeout)', $now - $silentSince),
+                    sprintf('No reply from the device for %.1f s (idleTimeout)', $now - $silentSince),
                     'idleTimeout',
                 );
             }

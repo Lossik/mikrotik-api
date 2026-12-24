@@ -6,8 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- **Several commands at once on one connection.** `ApiTransport::start()` and `startStream()` are `execute()` and
+  `stream()` without the waiting; they return a `RunningCommand` with `wait()`, `cancel()` and `isDone()`.
+  `ApiTransport::poll()` serves the running commands from a loop of your own. Several `listen` run side by side, and a
+  `print` (also through `Menu`) works while they do, from their callbacks too.
+
 ### Changed
 
+- A command issued from a `listen` callback works; until now it failed with `ProtocolException` as soon as a row of the
+  `listen` arrived meanwhile. The rows wait and reach the callback after it returns.
+- When the connection ends inside a `listen` callback, `listen` throws what ended it (`TimeoutException`,
+  `FatalException`, …) instead of a general `ConnectionException` or, after a swallowed exception or `close()`, a
+  `TypeError`.
+- The messages of a foreign `.tag` and of `idleTimeout` are worded differently (the exception classes are the same).
 - **Supported are only PHP releases patched in November 2026: 8.2.36+, 8.3.37+, 8.4.28+ and 8.5.13+** (among others
   CVE-2026-115560). `composer.json` still says `^8.2`; the CI of this project enforces the minima.
 
